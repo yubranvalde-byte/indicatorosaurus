@@ -1,6 +1,8 @@
 #ifndef STOCK_H
 #define STOCK_H
 
+#include <stddef.h>
+
 #define MAX_TICKER_LEN  8
 #define NUM_INDICATORS 16
 
@@ -20,5 +22,12 @@ typedef struct {
     float  indicators[NUM_INDICATORS]; // pre-normalized 0-100 scores from Python
     double final_score;                // weighted dot-product result (0-100 scale)
 } Stock;
+
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+_Static_assert(sizeof(Stock) == 80, "Stock struct ABI must be exactly 80 bytes");
+_Static_assert(offsetof(Stock, ticker) == 0, "Stock.ticker offset must be 0");
+_Static_assert(offsetof(Stock, indicators) == 8, "Stock.indicators offset must be 8");
+_Static_assert(offsetof(Stock, final_score) == 72, "Stock.final_score offset must be 72");
+#endif
 
 #endif // STOCK_H

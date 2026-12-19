@@ -6,11 +6,14 @@
 #include "stock.h"
 
 // Computes the final_score for each stock using a pure weighted dot product.
-// Inputs in stock.indicators[] must already be Min-Max normalized (0-100)
-// by the Python FFI layer before this function is called.
+// Inputs in stock.indicators[] must already be normalized (0-100) by the Python
+// FFI layer. Non-finite or negative weights are clamped to 0.0, positive weights
+// are scaled by max_weight to avoid overflow, and total effective weight <= 1e-12
+// assigns 0.0 scores cleanly.
 void compute_scores(Stock* stocks, int num_stocks, const double* weights);
 
-// Sorts the array of stocks in descending order based on their final_score using Quick Sort
+// Deterministically sorts stocks via O(N log N) qsort descending by final_score
+// (NaN sorted strictly last), tie-breaking by ticker lexicographically ascending.
 void sort_stocks_by_score(Stock* stocks, int num_stocks);
 
 #endif // FINANCIAL_ENGINE_H
