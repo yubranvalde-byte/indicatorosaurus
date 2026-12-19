@@ -100,11 +100,11 @@ def run_verification():
             f"USD_ILS median={usd_ils_median:.4f}, IL_CPI median={il_cpi_median:.2f})."
         )
 
-        # ── 3b. Assert CPI is keyed to publication date (15th of month M+1, "known index") ──
+        # ── 3b. Assert CPI is keyed to activation date (16th of month M+1, "known index") ──
         cpi_change_days = macro_df.index[macro_df["IL_CPI"].diff().fillna(0.0) != 0.0]
         assert len(cpi_change_days) > 0, "IL_CPI never changes inside the window — CPI series not hydrated."
-        bad_days = [d.date() for d in cpi_change_days if d.day != 15]
-        assert not bad_days, f"IL_CPI changes on non-publication dates (expected 15th only): {bad_days[:5]}"
+        bad_days = [d.date() for d in cpi_change_days if d.day != 16]
+        assert not bad_days, f"IL_CPI changes on non-activation dates (expected 16th only): {bad_days[:5]}"
         fx_weekend_changes = macro_df.index[(macro_df["USD_ILS"].diff().fillna(0.0) != 0.0) & (macro_df.index.dayofweek >= 5)]
         assert len(fx_weekend_changes) == 0, f"USD_ILS changes on weekends (ffill broken): {list(fx_weekend_changes[:5])}"
         print(f"[3b] PASS: IL_CPI changes only on publication dates ({len(cpi_change_days)} releases); "

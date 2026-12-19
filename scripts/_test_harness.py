@@ -223,10 +223,10 @@ def _deterministic_boi_usd_ils(start_ts: pd.Timestamp, end_ts: pd.Timestamp) -> 
 
 
 def _deterministic_cbs_cpi(end_ts: pd.Timestamp) -> pd.Series:
-    """Monthly IL_CPI known-index publications strictly on the 15th of each month."""
+    """Monthly IL_CPI known-index publications strictly on the 16th of each month."""
     eff_end = min(pd.Timestamp(end_ts).normalize(), pd.Timestamp.now().normalize())
     month_starts = pd.date_range("2009-12-01", eff_end, freq="MS")
-    pub_dates = month_starts + pd.Timedelta(days=14)
+    pub_dates = month_starts + pd.Timedelta(days=15)
     pub_dates = pub_dates[pub_dates <= eff_end]
     if pub_dates.empty:
         return pd.Series(dtype="float64")
