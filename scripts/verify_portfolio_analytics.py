@@ -22,13 +22,16 @@ Validates:
 import math
 import os
 import sys
-import tempfile
 import numpy as np
 import pandas as pd
 
-PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(PROJECT_ROOT, "core_logic"))
+SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
+if SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, SCRIPTS_DIR)
 
+from _test_harness import HermeticTestHarness, ensure_canonical_sys_path, reset_all_caches
+
+ensure_canonical_sys_path()
 from portfolio_analytics import PortfolioAnalytics, compute_xirr
 from portfolio_ledger import PortfolioLedger
 
@@ -224,13 +227,21 @@ def test_4_what_if_simulator_slicing_and_real_cache_integration(tmp_dir: str) ->
 
 def run_all_verifications() -> None:
     print("=== AlphaQuant Phase 3: Portfolio Analytics & Benchmarking Verification Suite ===")
-    with tempfile.TemporaryDirectory() as tmp_dir:
+    with HermeticTestHarness(copy_price_cache=True, copy_macro_cache=True) as harness:
+        tmp_dir = harness.tmp_dir
+        reset_all_caches(include_screener=False)
         test_1_twr_cash_flow_invariance(tmp_dir)
+        reset_all_caches(include_screener=False)
         test_2_xirr_solver_accuracy()
+        reset_all_caches(include_screener=False)
         test_3_dual_currency_rebasing_and_attribution(tmp_dir)
+        reset_all_caches(include_screener=False)
         test_4_what_if_simulator_slicing_and_real_cache_integration(tmp_dir)
+        reset_all_caches(include_screener=False)
         test_5_pre_split_nvda_twr_invariance_and_otc_anchoring(tmp_dir)
+        reset_all_caches(include_screener=False)
         test_6_cash_sweep_parity_cash_modes_and_const_fx_slicing(tmp_dir)
+        harness.assert_no_network()
     print("---------------------------------------------------------------------------------")
     print("[SUCCESS] All Phase 3 Portfolio Analytics assertions passed!")
 

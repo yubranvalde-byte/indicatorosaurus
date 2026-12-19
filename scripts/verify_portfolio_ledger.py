@@ -28,14 +28,17 @@ plus structural ledger invariants:
 import math
 import os
 import sys
-import tempfile
 import warnings
 import numpy as np
 import pandas as pd
 
-PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(PROJECT_ROOT, "core_logic"))
+SCRIPTS_DIR = os.path.dirname(os.path.abspath(__file__))
+if SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, SCRIPTS_DIR)
 
+from _test_harness import HermeticTestHarness, ensure_canonical_sys_path, reset_all_caches
+
+ensure_canonical_sys_path()
 from portfolio_ledger import PortfolioLedger, compute_israeli_lot_tax
 
 TOL = 1e-6
@@ -512,14 +515,20 @@ def test_case_7_zero_price_split_folding_and_pre_split_basis_alignment(tmp_dir: 
 
 def run_all_tests() -> None:
     print("=== AlphaQuant Phase 2: Portfolio Ledger & Israeli Tax Verification Suite ===")
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        test_case_1_usd_gain_plus_usd_appreciation(tmp_dir)
-        test_case_2_usd_gain_plus_usd_depreciation(tmp_dir)
-        test_case_3_usd_loss_plus_sharp_usd_appreciation(tmp_dir)
-        test_case_4_ytd_tax_shield_and_carry_forward(tmp_dir)
-        test_fifo_partial_lots_tase_cpi_dividends_and_snapshot(tmp_dir)
-        test_case_6_yahoo_finance_fault_tolerant_csv_importer(tmp_dir)
-        test_case_7_zero_price_split_folding_and_pre_split_basis_alignment(tmp_dir)
+    with HermeticTestHarness(copy_price_cache=True, copy_macro_cache=True) as harness:
+        tmp_dir = harness.tmp_dir
+        for test_fn in (
+            test_case_1_usd_gain_plus_usd_appreciation,
+            test_case_2_usd_gain_plus_usd_depreciation,
+            test_case_3_usd_loss_plus_sharp_usd_appreciation,
+            test_case_4_ytd_tax_shield_and_carry_forward,
+            test_fifo_partial_lots_tase_cpi_dividends_and_snapshot,
+            test_case_6_yahoo_finance_fault_tolerant_csv_importer,
+            test_case_7_zero_price_split_folding_and_pre_split_basis_alignment,
+        ):
+            reset_all_caches(include_screener=False)
+            test_fn(tmp_dir)
+        harness.assert_no_network()
     print("-----------------------------------------------------------------------------")
     print("[SUCCESS] All Phase 2 Portfolio Ledger & Israeli Tax assertions passed!")
 

@@ -25,3 +25,6 @@ data/*.pkl
 # System and IDE files
 .DS_Store
 *.log
+
+# Local audit reports
+.audits/
