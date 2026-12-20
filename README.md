@@ -449,8 +449,8 @@ Single-file zero-build client (~271 KB, `5,126` lines) loading Tailwind CSS, Cha
 ### Local Setup & Run
 
 ```bash
-git clone https://github.com/yubranvalde-byte/finance-app.git
-cd finance-app
+git clone https://github.com/yubranvalde-byte/indicatorosaurus.git
+cd indicatorosaurus
 
 python3 -m venv venv
 source venv/bin/activate        # Windows PowerShell: .\venv\Scripts\Activate.ps1
