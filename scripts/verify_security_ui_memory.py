@@ -258,7 +258,18 @@ def test_frontend_contract_and_xss_gate() -> None:
     assert not bad_handlers, f"Found data-interpolated inline handler(s): {bad_handlers[:5]}"
 
     # Key architectural helpers present
-    for token in ("function escapeHTML", "AbortController", "X-Admin-Token", "function fetchJSON"):
+    for token in (
+        "function escapeHTML",
+        "AbortController",
+        "X-Admin-Token",
+        "function fetchJSON",
+        "pf-cash-mode-implicit",
+        "pf-cash-mode-explicit",
+        "pf-trade-only-chip",
+        "function setPortfolioCashMode",
+        "'Cash Valuation Mode'",
+        "'Trade-Only Ledger'",
+    ):
         assert token in html, f"Frontend missing required contract token: {token}"
 
     # escapeHTML applied on known portfolio/TLH/CSV/leaderboard sinks

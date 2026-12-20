@@ -1134,33 +1134,6 @@ class PortfolioLedger:
         base = self._empty_frame() if should_replace else self._tx.copy()
         raw_agorot_normalizations = self._normalize_implicit_tase_agorot_candidates(candidates, base)
 
-        # Strictly offline split alignment for candidates matching cached split events + local prices
-        try:
-            from price_resolver import get_cached_splits, resolve_prices as _resolve_px_local
-            cand_sec_tickers = sorted({
-                str(c["ticker"]).upper().strip()
-                for c in candidates
-                if c.get("tx_type") in ("BUY", "SELL") and not c.get("is_zero_price_buy", False)
-            })
-            if cand_sec_tickers:
-                cached_splits = get_cached_splits(cand_sec_tickers)
-                if cached_splits:
-                    sp_tickers = sorted(cached_splits.keys())
-                    sp_cands = [c for c in candidates if str(c["ticker"]).upper().strip() in cached_splits]
-                    sp_min = pd.Timestamp(min(str(c["date"]) for c in sp_cands)).normalize()
-                    sp_max = max(
-                        pd.Timestamp(max(str(c["date"]) for c in sp_cands)).normalize(),
-                        pd.Timestamp.now().normalize(),
-                    )
-                    if self.price_provider is not None:
-                        sp_px_df, _ = self.price_provider(sp_tickers, sp_min, sp_max)
-                    else:
-                        sp_px_df, _ = _resolve_px_local(sp_tickers, sp_min, sp_max, allow_partial=True, local_only=True)
-                    if sp_px_df is not None and not sp_px_df.empty:
-                        align_pre_split_transactions(sp_cands, px_df=sp_px_df, split_events=cached_splits)
-        except Exception:
-            pass
-
         # Combine existing base rows + candidate rows under canonical chronological ordering
         combined_events = []
         if not base.empty:
@@ -1263,6 +1236,34 @@ class PortfolioLedger:
                     if head["qty_open"] <= QTY_EPSILON:
                         lots_for_t.pop(0)
             post_fold_events.append(ev)
+
+        # Authoritative offline split alignment AFTER Pass A zero-price split folding so
+        # already-folded lots (e.g. `XLK`) match split-adjusted market prices and are never double-scaled.
+        try:
+            from price_resolver import get_cached_splits, resolve_prices as _resolve_px_local
+            post_sec_items = [
+                ev["item"] for ev in post_fold_events
+                if not ev["is_existing"] and ev["item"].get("tx_type") in ("BUY", "SELL")
+            ]
+            post_sec_tickers = sorted({str(it["ticker"]).upper().strip() for it in post_sec_items})
+            if post_sec_tickers:
+                cached_splits = get_cached_splits(post_sec_tickers)
+                if cached_splits:
+                    sp_tickers = sorted(cached_splits.keys())
+                    sp_items = [it for it in post_sec_items if str(it["ticker"]).upper().strip() in cached_splits]
+                    sp_min = pd.Timestamp(min(str(it["date"]) for it in sp_items)).normalize()
+                    sp_max = max(
+                        pd.Timestamp(max(str(it["date"]) for it in sp_items)).normalize(),
+                        pd.Timestamp.now().normalize(),
+                    )
+                    if self.price_provider is not None:
+                        sp_px_df, _ = self.price_provider(sp_tickers, sp_min, sp_max)
+                    else:
+                        sp_px_df, _ = _resolve_px_local(sp_tickers, sp_min, sp_max, allow_partial=True, local_only=True)
+                    if sp_px_df is not None and not sp_px_df.empty:
+                        align_pre_split_transactions(sp_items, px_df=sp_px_df, split_events=cached_splits)
+        except Exception:
+            pass
 
         # Pass C: Pre-validate FIFO open lot quantities across base + candidates (relative + absolute dust clamp).
         open_shares = {}

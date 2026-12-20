@@ -300,10 +300,12 @@ class HermeticTestHarness:
         self,
         copy_price_cache: bool = True,
         copy_macro_cache: bool = True,
+        copy_splits_cache: bool = False,
         reset_caches_on_enter: bool = True,
     ):
         self.copy_price_cache = copy_price_cache
         self.copy_macro_cache = copy_macro_cache
+        self.copy_splits_cache = copy_splits_cache
         self.reset_caches_on_enter = reset_caches_on_enter
 
         self._tmp = None
@@ -402,7 +404,7 @@ class HermeticTestHarness:
             shutil.copy2(LIVE_PRICE_CACHE_PATH, self.price_cache_path)
         if self.copy_macro_cache and os.path.exists(LIVE_MACRO_CACHE_PATH):
             shutil.copy2(LIVE_MACRO_CACHE_PATH, self.macro_cache_path)
-        if self.copy_price_cache and os.path.exists(LIVE_SPLITS_CACHE_PATH):
+        if self.copy_splits_cache and os.path.exists(LIVE_SPLITS_CACHE_PATH):
             shutil.copy2(LIVE_SPLITS_CACHE_PATH, self.splits_cache_path)
 
         for env_key in ("TIINGO_API_KEY", "REFRESH_MACRO_ONLINE"):

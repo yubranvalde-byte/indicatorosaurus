@@ -693,6 +693,67 @@ def run_api_verification():
         assert set(y_data["skipped_rows"][1]["missing_fields"]) == {"Trade Date", "Transaction Type", "Quantity", "Purchase Price"}
         print(" -> [PASS] Fault-tolerant CSV Import API & Diagnostic Report verified.")
 
+        print("\n[Step 10] Verifying Trade-Only cash_mode Metadata & NAV Reconciliation...")
+        _strict_json_parse(client.post("/api/portfolio/transactions", json={"action": "clear"}), expected_status=200)
+        trade_only_csv = "\n".join([
+            "Symbol,Trade Date,Purchase Price,Quantity,Commission,Transaction Type",
+            "AAPL,20240110,185.00,20.0,0.0,BUY",
+            "AAPL,20240315,175.00,10.0,0.0,SELL",
+        ])
+        to_imp = _strict_json_parse(
+            client.post("/api/portfolio/transactions", json={"action": "import_csv", "csv_content": trade_only_csv, "merge": False}),
+            expected_status=200,
+        )
+        assert to_imp["status"] == "success" and to_imp["imported_count"] == 2
+
+        to_sum = _strict_json_parse(
+            client.get("/api/portfolio/summary?as_of=2024-06-03&view_currency=USD"),
+            expected_status=200,
+        )
+        assert to_sum["has_explicit_cash_flows"] is False, to_sum
+        assert to_sum["resolved_cash_mode"] == "implicit", to_sum
+        mv_usd = float(to_sum["totals"]["market_value"])
+        avail_usd = float(to_sum["totals"]["available_cash"])
+        nav_usd = float(to_sum["totals"]["nav"])
+        assert avail_usd > 1000.0, f"Expected idle cash from AAPL sell, got {avail_usd}"
+        assert math.isclose(nav_usd, mv_usd + avail_usd, abs_tol=1e-2)
+
+        an_imp = _strict_json_parse(
+            client.post("/api/portfolio/analytics", json={
+                "window": "ALL",
+                "end_date": "2024-06-03",
+                "view_currency": "USD",
+                "benchmarks": ["QQQ"],
+                "cash_mode": "implicit",
+            }),
+            expected_status=200,
+        )
+        an_exp = _strict_json_parse(
+            client.post("/api/portfolio/analytics", json={
+                "window": "ALL",
+                "end_date": "2024-06-03",
+                "view_currency": "USD",
+                "benchmarks": ["QQQ"],
+                "cash_mode": "explicit",
+            }),
+            expected_status=200,
+        )
+        assert an_imp["has_explicit_cash_flows"] is False and an_imp["resolved_cash_mode"] == "implicit"
+        assert an_exp["has_explicit_cash_flows"] is False and an_exp["resolved_cash_mode"] == "explicit"
+
+        imp_term = float(an_imp["curves"][-1]["port_nav"])
+        exp_term = float(an_exp["curves"][-1]["port_nav"])
+        assert math.isclose(imp_term, mv_usd, abs_tol=1e-2), f"implicit port_nav={imp_term} != market_value={mv_usd}"
+        assert math.isclose(exp_term, nav_usd, abs_tol=1e-2), f"explicit port_nav={exp_term} != nav={nav_usd}"
+        assert exp_term > imp_term + 1000.0
+        assert math.isclose(float(an_imp["what_if"]["QQQ"]["terminal_portfolio_nav"]), mv_usd, abs_tol=1e-2)
+        assert math.isclose(float(an_exp["what_if"]["QQQ"]["terminal_portfolio_nav"]), nav_usd, abs_tol=1e-2)
+        assert float(an_imp["what_if"]["QQQ"]["terminal_benchmark_nav"]) != float(an_exp["what_if"]["QQQ"]["terminal_benchmark_nav"])
+        print(
+            f" -> [PASS] Trade-Only cash_mode verified "
+            f"(implicit=${imp_term:,.2f} == MV, explicit=${exp_term:,.2f} == MV+Cash)."
+        )
+
         harness.assert_no_network()
 
         print("\n---------------------------------------------------------------------------------")

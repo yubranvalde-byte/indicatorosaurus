@@ -643,11 +643,17 @@ def portfolio_summary():
 
     auth_enabled = bool(_get_admin_token())
     tx_df = ledger.transactions()
+    has_explicit_cash_flows = bool(
+        not tx_df.empty and tx_df["tx_type"].isin(["CASH_DEPOSIT", "CASH_WITHDRAWAL"]).any()
+    )
+    resolved_cash_mode = "explicit" if has_explicit_cash_flows else "implicit"
     if tx_df.empty:
         empty_dna = analytics.compute_quant_dna(as_of=as_of, weights_16=weights_16, view_currency=view_currency)
         empty_payload = {
             "as_of": as_of or pd.Timestamp.now().strftime('%Y-%m-%d'),
             "view_currency": view_currency,
+            "resolved_cash_mode": resolved_cash_mode,
+            "has_explicit_cash_flows": False,
             "positions": [],
             "lots": [],
             "cash": {
@@ -894,6 +900,8 @@ def portfolio_summary():
     response_payload = {
         "as_of": snap_as_of,
         "view_currency": view_currency,
+        "resolved_cash_mode": resolved_cash_mode,
+        "has_explicit_cash_flows": has_explicit_cash_flows,
         "positions": positions_list,
         "lots": sanitize_for_json(snap["lots"]),
         "cash": cash_dict,
@@ -1151,13 +1159,19 @@ def portfolio_analytics():
         benchmarks.append(b_clean)
 
     tx_df = ledger.transactions()
+    has_explicit_cash_flows = bool(
+        not tx_df.empty and tx_df["tx_type"].isin(["CASH_DEPOSIT", "CASH_WITHDRAWAL"]).any()
+    )
     if tx_df.empty:
+        empty_mode = cash_mode if cash_mode in ("explicit", "implicit") else "implicit"
         empty_res = {
             "window": window,
             "start_date": None,
             "end_date": None,
             "view_currency": view_currency,
-            "cash_mode": cash_mode if cash_mode in ("explicit", "implicit") else "implicit",
+            "cash_mode": empty_mode,
+            "resolved_cash_mode": empty_mode,
+            "has_explicit_cash_flows": False,
             "curves": [],
             "attribution": {},
             "kpis": {},
@@ -1186,6 +1200,8 @@ def portfolio_analytics():
                 "end_date": res["end_date"],
                 "view_currency": res["view_currency"],
                 "cash_mode": res.get("cash_mode", cash_mode),
+                "resolved_cash_mode": res.get("resolved_cash_mode", res.get("cash_mode", cash_mode)),
+                "has_explicit_cash_flows": bool(res.get("has_explicit_cash_flows", has_explicit_cash_flows)),
                 "curves": series_clean,
                 "kpis": sanitize_for_json(res["kpis"]),
                 "attribution": sanitize_for_json(res["attribution"]),

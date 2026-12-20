@@ -946,6 +946,7 @@ class PortfolioAnalytics:
         )
         out.index.name = "Date"
         out.attrs["effective_cash_mode"] = effective_cash_mode
+        out.attrs["has_explicit_cash_flows"] = bool(has_explicit_cash_tx)
         cleaned_out = _clean_frame(out)
         with self._lock:
             self._last_holdings_matrix = holdings_matrix
@@ -1371,12 +1372,15 @@ class PortfolioAnalytics:
 
         cleaned_series = _clean_frame(out_series)
         eff_mode = str(daily_df.attrs.get("effective_cash_mode", "implicit"))
+        has_explicit_cash = bool(daily_df.attrs.get("has_explicit_cash_flows", False))
         res_dict = {
             "window": window,
             "start_date": t0.strftime("%Y-%m-%d"),
             "end_date": t1.strftime("%Y-%m-%d"),
             "view_currency": view_cur,
             "cash_mode": eff_mode,
+            "resolved_cash_mode": eff_mode,
+            "has_explicit_cash_flows": has_explicit_cash,
             "series": cleaned_series,
             "series_clean": sanitize_for_json(cleaned_series),
             "kpis": kpis,

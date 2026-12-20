@@ -572,6 +572,25 @@ tailwind.config = {
       </div>
     </div>
 
+    <!-- Valuation Mode Toggle & Trade-Only Ledger Indicator -->
+    <div id="pf-cash-mode-bar" class="flex flex-wrap items-center justify-between gap-3 bg-surface-container-low/70 border border-outline-variant rounded-xl px-3.5 py-2">
+      <div class="flex flex-wrap items-center gap-2.5">
+        <span class="text-xs font-bold uppercase tracking-wider text-on-surface-variant flex items-center">
+          <span data-i18n="lbl_cash_mode">Valuation Mode:</span>
+          <span class="info-tooltip" data-term="Cash Valuation Mode" tabindex="0">i</span>
+        </span>
+        <div id="pf-cash-mode-toggle" class="inline-flex flex-nowrap items-center bg-surface-container border border-outline-variant p-0.5 rounded-lg gap-0.5">
+          <button id="pf-cash-mode-implicit" type="button" onclick="setPortfolioCashMode('implicit')" data-i18n="cash_mode_implicit" class="whitespace-nowrap rounded-md px-3 py-1 text-xs font-semibold transition-all bg-primary text-on-primary">Invested Equity Only</button>
+          <button id="pf-cash-mode-explicit" type="button" onclick="setPortfolioCashMode('explicit')" data-i18n="cash_mode_explicit" class="whitespace-nowrap rounded-md px-3 py-1 text-xs font-semibold transition-all text-on-surface-variant hover:text-on-surface">Total Account incl. Cash</button>
+        </div>
+      </div>
+      <div id="pf-trade-only-chip" class="hidden items-center gap-1.5 px-2.5 py-1 rounded-full bg-surface-container border border-outline-variant text-xs text-on-surface-variant">
+        <span class="material-symbols-outlined text-[14px] text-amber-500">info</span>
+        <span data-i18n="trade_only_chip">Trade-Only Ledger · Cash inferred from sells</span>
+        <span class="info-tooltip" data-term="Trade-Only Ledger" tabindex="0">i</span>
+      </div>
+    </div>
+
     <!-- =================================================================== -->
     <!-- SCREEN 1: STANDARD OVERVIEW (Default)                               -->
     <!-- =================================================================== -->
@@ -583,7 +602,7 @@ tailwind.config = {
           <div>
             <div class="flex justify-between items-center">
               <span class="text-xs uppercase tracking-wider font-bold text-on-surface-variant flex items-center">
-                <span data-i18n="kpi_total_nav">Total Portfolio NAV</span>
+                <span id="pf-kpi-nav-title" data-i18n="kpi_total_nav">Total Portfolio NAV</span>
                 <span class="info-tooltip" data-term="NAV" tabindex="0">i</span>
               </span>
               <span class="material-symbols-outlined text-primary text-[20px]">account_balance</span>
@@ -598,11 +617,11 @@ tailwind.config = {
             </div>
           </div>
           <div class="grid grid-cols-2 gap-3 pt-4 mt-4 border-t border-outline-variant text-xs sm:text-sm">
-            <div>
+            <div id="pf-kpi-mv-box" class="rounded-lg px-1.5 py-1 transition-colors">
               <span class="text-on-surface-variant block text-xs" data-i18n="kpi_invested_holdings">Invested Holdings</span>
               <span id="pf-kpi-mv" class="font-bold text-on-surface font-mono num-ltr mt-0.5 block">--</span>
             </div>
-            <div class="text-end">
+            <div id="pf-kpi-cash-box" class="text-end rounded-lg px-1.5 py-1 transition-colors">
               <span class="text-on-surface-variant block text-xs" data-i18n="kpi_cash_balance">Cash Balance</span>
               <span id="pf-kpi-cash" class="font-bold text-on-surface font-mono num-ltr mt-0.5 block">--</span>
             </div>
@@ -2907,7 +2926,20 @@ const I18N = {
     sector_nav_weight_note: 'of NAV',
     sector_eq_weight_note: 'of Eq.',
     vs_mkt_label: 'vs Mkt',
-    mkt_base_label: 'Mkt Base:'
+    mkt_base_label: 'Mkt Base:',
+    lbl_cash_mode: 'Valuation Mode:',
+    cash_mode_implicit: 'Invested Equity Only',
+    cash_mode_explicit: 'Total Account incl. Cash',
+    trade_only_chip: 'Trade-Only Ledger · Cash inferred from sells',
+    kpi_total_nav_implicit: 'Invested Holdings Value',
+    kpi_total_nav_explicit: 'Total Portfolio NAV (Holdings + Cash)',
+    chart_twr_implicit: 'Invested Equity TWR',
+    chart_twr_explicit: 'Total Account TWR',
+    chart_whatif_port_implicit: 'Invested Holdings Value',
+    chart_whatif_port_explicit: 'Total Portfolio NAV',
+    mode_tag_implicit: 'Invested Equity',
+    mode_tag_explicit: 'Incl. Cash',
+    whatif_actual_nav: 'Actual:'
   },
   he: {
     app_title: 'לוח בקרה פיננסי ומודיעין השקעות',
@@ -3141,7 +3173,20 @@ const I18N = {
     sector_nav_weight_note: 'מ-NAV',
     sector_eq_weight_note: 'ממניות',
     vs_mkt_label: 'מול שוק',
-    mkt_base_label: 'בסיס שוק:'
+    mkt_base_label: 'בסיס שוק:',
+    lbl_cash_mode: 'מצב שווי:',
+    cash_mode_implicit: 'הון מושקע בלבד',
+    cash_mode_explicit: 'כולל מזומן פנוי',
+    trade_only_chip: 'יומן עסקאות בלבד · מזומן נגזר ממכירות',
+    kpi_total_nav_implicit: 'שווי אחזקות מושקעות',
+    kpi_total_nav_explicit: 'שווי תיק כולל (מניות + מזומן)',
+    chart_twr_implicit: 'TWR הון מושקע',
+    chart_twr_explicit: 'TWR תיק כולל',
+    chart_whatif_port_implicit: 'שווי אחזקות מושקעות',
+    chart_whatif_port_explicit: 'שווי תיק כולל',
+    mode_tag_implicit: 'הון מושקע',
+    mode_tag_explicit: 'כולל מזומן',
+    whatif_actual_nav: 'בפועל:'
   }
 };
 
@@ -3150,6 +3195,8 @@ const TOOLTIPS = {
   en: {
     // Portfolio & Return Metrics
     'NAV': 'Net Asset Value — total market value of all open equity positions plus uninvested cash balances in the selected display currency.',
+    'Cash Valuation Mode': 'Switch between Invested Equity Only (excludes idle sell proceeds to prevent cash drag in TWR/What-If) and Total Account incl. Cash (includes available cash in NAV, TWR, XIRR, and What-If).',
+    'Trade-Only Ledger': 'No explicit CASH_DEPOSIT or CASH_WITHDRAWAL entries exist in this ledger (typical for Yahoo Finance CSV imports). Available cash is inferred from realized sales and dividends; toggle Valuation Mode above to include or exclude it.',
     'Net Liquidation NAV': 'Estimated liquidation value after deducting 25% Israeli statutory tax on net unrealized real capital gains (offset by available YTD loss shields).',
     'Total Invested Capital': 'Net cumulative out-of-pocket capital invested into the portfolio (initial deposits plus external capital introduced to cover stock purchases exceeding available cash, minus explicit withdrawals).',
     'Available Cash': 'Positive uninvested cash pool strictly >= 0, funded by net sales proceeds, dividends (net of withholding), and explicit deposits. Consumed first when new purchases occur.',
@@ -3204,6 +3251,8 @@ const TOOLTIPS = {
   he: {
     // Portfolio & Return Metrics
     'NAV': 'שווי נכסים נקי (Net Asset Value) — השווי הכולל של כל אחזקות המניות הפתוחות בתוספת יתרות המזומן במטבע התצוגה הנבחר.',
+    'Cash Valuation Mode': 'מאפשר מעבר בין הון מושקע בלבד (מחריג מזומן פנוי ממכירות למניעת שחיקת תשואה ב-TWR וב-What-If) לבין שווי תיק כולל (משקלל גם מזומן פנוי ב-NAV, TWR, XIRR ו-What-If).',
+    'Trade-Only Ledger': 'אין פעולות הפקדה או משיכה מפורשות (CASH_DEPOSIT / CASH_WITHDRAWAL) ביומן זה (אופייני לייבוא CSV מ-Yahoo Finance). יתרת המזומן נגזרת ממכירות ודיבידנדים; ניתן לעבור מצב שווי למעלה בכל עת.',
     'Net Liquidation NAV': 'שווי פדיון נטו משוער לאחר ניכוי מס רווחי הון ריאלי בישראל (25%) על רווחים לא-ממומשים (לאחר קיזוז מגני מס זמינים).',
     'Total Invested Capital': 'סך ההון המצטבר שהוזרם מהכיס אל תוך התיק (הפקדות ראשוניות והון חיצוני שנדרש לכיסוי רכישות מניות מעבר למזומן הפנוי, בניכוי משיכות מפורשות).',
     'Available Cash': 'יתרת מזומן פנויה להשקעה (תמיד אי-שלילית >= 0). מתמלאת ממכירת מניות, דיבידנדים נטו והפקדות, ומממנת רכישות מניות עתידיות בטרם נדרש הון נוסף.',
@@ -3268,6 +3317,10 @@ const portfolioState = {
   screenerTier: 'standard', // 'standard' | 'advanced'
   viewCurrency: 'ILS',
   window: 'ALL',
+  cashMode: 'auto',           // 'auto' | 'implicit' | 'explicit'
+  resolvedCashMode: 'implicit',
+  hasExplicitCashFlows: false,
+  cashModeUserSelected: false,
   startDate: '',
   endDate: '',
   chartMode: 'TWR', // 'TWR' | 'WHAT_IF' | 'DRAWDOWN'
@@ -3395,10 +3448,82 @@ function setAppLanguage(lang) {
   }
 
   // Re-render dynamic views if loaded
+  updateCashModeUI();
+  reconcilePortfolioNavCard();
   if (portfolioState.lastSummary) renderPortfolioSummary(portfolioState.lastSummary);
   if (portfolioState.lastAnalytics) {
     renderPortfolioAnalyticsKPIs(portfolioState.lastAnalytics);
     renderPortfolioChart(portfolioState.lastAnalytics);
+  }
+}
+
+function updateCashModeUI() {
+  const mode = portfolioState.resolvedCashMode === 'explicit' ? 'explicit' : 'implicit';
+  const btnImp = document.getElementById('pf-cash-mode-implicit');
+  const btnExp = document.getElementById('pf-cash-mode-explicit');
+  const activeCls = 'whitespace-nowrap rounded-md px-3 py-1 text-xs font-semibold transition-all bg-primary text-on-primary shadow-sm';
+  const idleCls = 'whitespace-nowrap rounded-md px-3 py-1 text-xs font-semibold transition-all text-on-surface-variant hover:text-on-surface';
+  if (btnImp) {
+    btnImp.className = (mode === 'implicit') ? activeCls : idleCls;
+    btnImp.setAttribute('aria-pressed', mode === 'implicit' ? 'true' : 'false');
+  }
+  if (btnExp) {
+    btnExp.className = (mode === 'explicit') ? activeCls : idleCls;
+    btnExp.setAttribute('aria-pressed', mode === 'explicit' ? 'true' : 'false');
+  }
+
+  const chip = document.getElementById('pf-trade-only-chip');
+  if (chip) {
+    const s = portfolioState.lastSummary;
+    const hasActivity = Boolean(s && (((s.positions || []).length > 0) || ((s.totals?.total_invested_capital || 0) > 0) || ((s.totals?.available_cash || 0) > 0)));
+    const showChip = hasActivity && !portfolioState.hasExplicitCashFlows;
+    chip.classList.toggle('hidden', !showChip);
+    chip.classList.toggle('inline-flex', showChip);
+  }
+}
+
+function reconcilePortfolioNavCard() {
+  const data = portfolioState.lastSummary;
+  const mode = portfolioState.resolvedCashMode === 'explicit' ? 'explicit' : 'implicit';
+  const titleEl = document.getElementById('pf-kpi-nav-title');
+  if (titleEl) {
+    titleEl.textContent = mode === 'implicit' ? t('kpi_total_nav_implicit') : t('kpi_total_nav_explicit');
+  }
+
+  const mvBox = document.getElementById('pf-kpi-mv-box');
+  const cashBox = document.getElementById('pf-kpi-cash-box');
+  if (mvBox) {
+    mvBox.classList.toggle('bg-primary/10', mode === 'implicit');
+  }
+  if (cashBox) {
+    cashBox.classList.toggle('bg-primary/10', mode === 'explicit');
+    cashBox.classList.toggle('opacity-65', mode === 'implicit');
+  }
+
+  if (!data) return;
+  const ccy = data.view_currency || portfolioState.viewCurrency;
+  const totals = data.totals || {};
+  const estTax = Number(totals.est_liquidation_tax_view ?? 0);
+  const navVal = mode === 'implicit' ? Number(totals.market_value ?? 0) : Number(totals.nav ?? 0);
+  const netVal = mode === 'implicit'
+    ? Math.max(0, Number(totals.market_value ?? 0) - estTax)
+    : Number(totals.net_liquidation_nav ?? totals.nav ?? 0);
+
+  const navEl = document.getElementById('pf-kpi-nav');
+  if (navEl) navEl.textContent = fmtMoney(navVal, ccy);
+  const netNavEl = document.getElementById('pf-kpi-net-nav');
+  if (netNavEl) netNavEl.textContent = fmtMoney(netVal, ccy);
+}
+
+function setPortfolioCashMode(mode) {
+  const next = (mode === 'explicit') ? 'explicit' : 'implicit';
+  portfolioState.cashMode = next;
+  portfolioState.resolvedCashMode = next;
+  portfolioState.cashModeUserSelected = true;
+  updateCashModeUI();
+  reconcilePortfolioNavCard();
+  if (portfolioState.workspace === 'portfolio') {
+    fetchPortfolioAnalytics();
   }
 }
 
@@ -3849,11 +3974,15 @@ function renderPortfolioSummary(data) {
     }
   }
 
-  // Card 1: NAV & Net Liquidation NAV
-  const navEl = document.getElementById('pf-kpi-nav');
-  if (navEl) navEl.textContent = fmtMoney(totals.nav, ccy);
-  const netNavEl = document.getElementById('pf-kpi-net-nav');
-  if (netNavEl) netNavEl.textContent = fmtMoney(totals.net_liquidation_nav ?? totals.nav, ccy);
+  // Card 1: NAV & Net Liquidation NAV (reconciled to active cash_mode)
+  if (data.has_explicit_cash_flows !== undefined) {
+    portfolioState.hasExplicitCashFlows = Boolean(data.has_explicit_cash_flows);
+  }
+  if (!portfolioState.cashModeUserSelected && (data.resolved_cash_mode === 'explicit' || data.resolved_cash_mode === 'implicit')) {
+    portfolioState.resolvedCashMode = data.resolved_cash_mode;
+  }
+  updateCashModeUI();
+  reconcilePortfolioNavCard();
   const mvEl = document.getElementById('pf-kpi-mv');
   if (mvEl) mvEl.textContent = fmtMoney(totals.market_value, ccy);
   const cashEl = document.getElementById('pf-kpi-cash');
@@ -4451,7 +4580,7 @@ async function fetchPortfolioAnalytics() {
       end_date: portfolioState.endDate || null,
       view_currency: portfolioState.viewCurrency,
       benchmarks: portfolioState.benchmarks,
-      cash_mode: 'auto'
+      cash_mode: portfolioState.cashModeUserSelected ? portfolioState.cashMode : 'auto'
     };
     const data = await fetchJSON('/api/portfolio/analytics', {
       method: 'POST',
@@ -4460,7 +4589,16 @@ async function fetchPortfolioAnalytics() {
       body: JSON.stringify(payload)
     });
     if (!req.isCurrent()) return;
+    if (data.has_explicit_cash_flows !== undefined) {
+      portfolioState.hasExplicitCashFlows = Boolean(data.has_explicit_cash_flows);
+    }
+    const serverMode = data.resolved_cash_mode || data.cash_mode;
+    if (serverMode === 'explicit' || serverMode === 'implicit') {
+      portfolioState.resolvedCashMode = serverMode;
+    }
     portfolioState.lastAnalytics = data;
+    updateCashModeUI();
+    reconcilePortfolioNavCard();
     renderPortfolioAnalyticsKPIs(data);
     renderPortfolioChart(data);
   } catch (err) {
@@ -4519,13 +4657,15 @@ function renderPortfolioAnalyticsKPIs(data) {
   }
 
   // Subtitle
+  const activeMode = (data.resolved_cash_mode || data.cash_mode || portfolioState.resolvedCashMode) === 'explicit' ? 'explicit' : 'implicit';
+  const modeTag = activeMode === 'implicit' ? t('mode_tag_implicit') : t('mode_tag_explicit');
   const subEl = document.getElementById('pf-chart-subtitle');
   if (subEl) {
-    subEl.textContent = `${data.start_date || '--'} → ${data.end_date || '--'} (${ccy})`;
+    subEl.textContent = `${data.start_date || '--'} → ${data.end_date || '--'} (${ccy} · ${modeTag})`;
   }
   const subElAdv = document.getElementById('pf-adv-chart-subtitle');
   if (subElAdv) {
-    subElAdv.textContent = `${data.start_date || '--'} → ${data.end_date || '--'} (${ccy})`;
+    subElAdv.textContent = `${data.start_date || '--'} → ${data.end_date || '--'} (${ccy} · ${modeTag})`;
   }
 
   // Slice Risk KPI Strip (null-safe Wave 5 KPIs -> "N/A")
@@ -4550,6 +4690,7 @@ function renderPortfolioAnalyticsKPIs(data) {
     if (entries.length > 0) {
       whatIfBanner.innerHTML = entries.map(w => {
         const termVal = w.terminal_benchmark_nav ?? w.terminal_value ?? 0;
+        const portTermVal = w.terminal_portfolio_nav ?? null;
         const xirrVal = w.benchmark_xirr_pct ?? w.xirr_pct ?? null;
         const exVal = w.excess_value_created ?? w.excess_value ?? 0;
         const excessColor = colorClassForVal(exVal);
@@ -4557,12 +4698,16 @@ function renderPortfolioAnalyticsKPIs(data) {
         const afterTaxHtml = exValAfterTax != null
           ? `<span class="text-[10px] text-on-surface-variant font-mono block num-ltr">${escapeHTML(t('whatif_after_tax'))} <span class="${colorClassForVal(exValAfterTax)} font-bold">${escapeHTML(fmtSignedMoney(exValAfterTax, ccy))}</span></span>`
           : '';
+        const actualPortHtml = portTermVal != null
+          ? `<span class="text-[10px] text-on-surface-variant font-mono block num-ltr">${escapeHTML(t('whatif_actual_nav'))} ${escapeHTML(fmtMoney(portTermVal, ccy))} · ${escapeHTML(modeTag)}</span>`
+          : '';
         return `
           <div class="bg-surface-container-low border border-outline-variant rounded-lg px-3.5 py-2.5 flex justify-between items-center text-xs">
             <div class="text-start">
               <span class="text-[10px] uppercase font-bold text-on-surface-variant block">${escapeHTML(t('whatif_cf_label'))} ${escapeHTML(String(w.benchmark ?? ''))}</span>
               <span class="font-mono text-on-surface font-bold num-ltr">${escapeHTML(t('whatif_sim_nav'))} ${escapeHTML(fmtMoney(termVal, ccy))}</span>
               <span class="text-[10px] text-on-surface-variant font-mono ms-1 num-ltr">(XIRR ${escapeHTML(fmtNullablePct(xirrVal, 1, true, 'N/A'))})</span>
+              ${actualPortHtml}
             </div>
             <div class="text-end">
               <span class="text-[10px] uppercase font-bold text-on-surface-variant block">${escapeHTML(t('whatif_port_excess'))}</span>
@@ -4578,11 +4723,12 @@ function renderPortfolioAnalyticsKPIs(data) {
   }
 }
 
-function buildChartDatasets(curves, mode, ccy) {
+function buildChartDatasets(curves, mode, ccy, cashMode) {
   const datasets = [];
+  const activeMode = (cashMode || portfolioState.resolvedCashMode) === 'explicit' ? 'explicit' : 'implicit';
   if (mode === 'TWR') {
     datasets.push({
-      label: `Portfolio TWR (${ccy})`,
+      label: `${activeMode === 'implicit' ? t('chart_twr_implicit') : t('chart_twr_explicit')} (${ccy})`,
       data: curves.map(r => Number(r.port_twr_rebased_pct ?? r.portfolio_twr_pct ?? 0)),
       borderColor: '#10B981',
       backgroundColor: 'rgba(16, 185, 129, 0.12)',
@@ -4610,7 +4756,7 @@ function buildChartDatasets(curves, mode, ccy) {
     });
   } else if (mode === 'WHAT_IF') {
     datasets.push({
-      label: `Actual Portfolio NAV (${ccy})`,
+      label: `${activeMode === 'implicit' ? t('chart_whatif_port_implicit') : t('chart_whatif_port_explicit')} (${ccy})`,
       data: curves.map(r => Number(r.port_nav ?? r.nav ?? 0)),
       borderColor: '#10B981',
       backgroundColor: 'rgba(16, 185, 129, 0.10)',
@@ -4713,6 +4859,7 @@ function renderPortfolioChart(data) {
   const curves = data.curves || [];
   const labels = curves.map(r => r.date);
   const ccy = data.view_currency || portfolioState.viewCurrency;
+  const activeCashMode = data.resolved_cash_mode || data.cash_mode || portfolioState.resolvedCashMode;
   const isPortfolioOpen = portfolioState.workspace === 'portfolio';
   if (!isPortfolioOpen) return;
 
@@ -4723,7 +4870,7 @@ function renderPortfolioChart(data) {
         portfolioChartInstance.destroy();
         portfolioChartInstance = null;
       }
-      const dsStd = buildChartDatasets(curves, 'TWR', ccy);
+      const dsStd = buildChartDatasets(curves, 'TWR', ccy, activeCashMode);
       portfolioChartInstance = createPortfolioChartObject(canvasStd, labels, dsStd, 'TWR', ccy);
     }
   } else {
@@ -4733,7 +4880,7 @@ function renderPortfolioChart(data) {
         portfolioAdvChartInstance.destroy();
         portfolioAdvChartInstance = null;
       }
-      const dsAdv = buildChartDatasets(curves, portfolioState.chartMode, ccy);
+      const dsAdv = buildChartDatasets(curves, portfolioState.chartMode, ccy, activeCashMode);
       portfolioAdvChartInstance = createPortfolioChartObject(canvasAdv, labels, dsAdv, portfolioState.chartMode, ccy);
     }
   }
