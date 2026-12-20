@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: alphaquant
+    runtime: python
+    buildCommand: ./build.sh
+    startCommand: gunicorn main:app --workers 1 --threads 1 --timeout 120 --bind 0.0.0.0:$PORT
+    healthCheckPath: /healthz
+    envVars:
+      - key: WEB_CONCURRENCY
+        value: "1"
+      - key: FLASK_DEBUG
+        value: "0"
+      - key: ALPHAQUANT_ADMIN_TOKEN
+        sync: false
+      - key: TIINGO_API_KEY
+        sync: false
