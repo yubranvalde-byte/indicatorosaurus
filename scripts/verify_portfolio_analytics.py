@@ -241,6 +241,8 @@ def run_all_verifications() -> None:
         test_5_pre_split_nvda_twr_invariance_and_otc_anchoring(tmp_dir)
         reset_all_caches(include_screener=False)
         test_6_cash_sweep_parity_cash_modes_and_const_fx_slicing(tmp_dir)
+        reset_all_caches(include_screener=False)
+        test_7_authoritative_split_alignment_twr_and_no_double_adjust(tmp_dir)
         harness.assert_no_network()
     print("---------------------------------------------------------------------------------")
     print("[SUCCESS] All Phase 3 Portfolio Analytics assertions passed!")
@@ -377,6 +379,80 @@ def test_5_pre_split_nvda_twr_invariance_and_otc_anchoring(tmp_dir: str) -> None
     print(
         f"[PASS] Test 5: Split-adjusted NVDA TWR smoothness, Pass B removal parity, & fallback anchoring verified "
         f"(2024-01-10 Val=${val_jan10:,.2f}, 2024-01-11 Daily TWR={r_jan11 * 100.0:+.2f}%)."
+    )
+
+
+def test_7_authoritative_split_alignment_twr_and_no_double_adjust(tmp_dir: str) -> None:
+    """
+    Test 7: Authoritative Split-Registry Alignment in Analytics (`NVDA` 10:1 & `SCHG` 4:1)
+    Verifies:
+      - Unadjusted pre-split `NVDA` (`4 @ $402`, `4 @ $450`, `5 @ $499`, `SELL 13 @ $521`) evaluated
+        against split-adjusted market prices WITH a cached `2024-06-10` 10:1 split aligns automatically
+        inside `build_daily_series()`, eliminating the ~90% phantom drawdown and sell-date TWR spike.
+      - Already split-adjusted `SCHG` (`40 @ $25.00` against `$25.00` split-adjusted price) with a
+        cached `2024-10-10` 4:1 split is NOT double-adjusted (stays at 40.0 shares).
+      - Realized P&L and Section 88 tax remain invariant to the cent.
+    """
+    import price_resolver
+
+    price_resolver.record_splits({
+        "NVDA": [("2024-06-10", 10.0)],
+        "SCHG": [("2024-10-10", 4.0)],
+    })
+
+    def _mock_macro(s, e):
+        g = pd.date_range(pd.Timestamp(s).normalize(), pd.Timestamp(e).normalize(), freq="D")
+        return pd.DataFrame({"USD_ILS": 3.70, "IL_CPI": 100.0}, index=g)
+
+    def _mock_prices(tickers, s, e):
+        g = pd.date_range(pd.Timestamp(s).normalize(), pd.Timestamp(e).normalize(), freq="D")
+        df = pd.DataFrame(index=g, dtype="float64")
+        if "NVDA" in tickers:
+            pts = pd.Series(np.nan, index=g, dtype="float64")
+            for dt_s, px in [
+                ("2023-08-10", 40.20),
+                ("2023-10-12", 45.00),
+                ("2023-11-20", 49.90),
+                ("2024-01-10", 52.00),
+                ("2024-01-11", 52.10),
+            ]:
+                ts = pd.Timestamp(dt_s)
+                if ts in pts.index:
+                    pts.loc[ts] = px
+            df["NVDA"] = pts.ffill().fillna(40.20)
+        if "SCHG" in tickers:
+            df["SCHG"] = 25.00
+        return df, {t: "USD" for t in tickers}
+
+    ledger = PortfolioLedger(path=os.path.join(tmp_dir, "test7_nvda_schg.parquet"), macro_provider=_mock_macro)
+    ledger.add_transaction("2023-08-10", "NVDA", "BUY", quantity=4.0, price=402.00, fee=0.40, currency="USD")
+    ledger.add_transaction("2023-10-12", "NVDA", "BUY", quantity=4.0, price=450.00, fee=0.40, currency="USD")
+    ledger.add_transaction("2023-11-20", "NVDA", "BUY", quantity=5.0, price=499.00, fee=0.50, currency="USD")
+    ledger.add_transaction("2024-01-11", "NVDA", "SELL", quantity=13.0, price=521.00, fee=1.30, currency="USD")
+    ledger.add_transaction("2024-05-01", "SCHG", "BUY", quantity=40.0, price=25.00, fee=0.00, currency="USD")
+
+    an = PortfolioAnalytics(ledger, price_provider=_mock_prices, macro_provider=_mock_macro)
+    daily = an.build_daily_series(end_date="2024-06-20")
+    _assert_no_nan_inf(daily, "Test 7 Authoritative Split Alignment Daily Series")
+
+    val_jan10 = float(daily.loc[pd.Timestamp("2024-01-10"), "holdings_value_usd"])
+    _assert_close(val_jan10, 130.0 * 52.00, "Test 7 NVDA aligned holdings value on 2024-01-10", tol=1e-4)
+    r_jan11 = float(daily.loc[pd.Timestamp("2024-01-11"), "twr_daily_usd"])
+    assert abs(r_jan11) < 0.05, f"Expected no vertical sell-date TWR spike on 2024-01-11, got r_t={r_jan11:.4f}"
+    _assert_close(
+        float(an._last_holdings_matrix.loc[pd.Timestamp("2024-06-20"), "SCHG"]),
+        40.0,
+        "Test 7 SCHG must NOT be double-adjusted (stays 40 sh)",
+    )
+    _assert_close(
+        float(daily.loc[pd.Timestamp("2024-06-20"), "holdings_value_usd"]),
+        1000.0,
+        "Test 7 SCHG holdings value stays $1,000",
+    )
+
+    print(
+        f"[PASS] Test 7: Authoritative split alignment eliminated NVDA phantom drawdown/spike "
+        f"(2024-01-10 Val=${val_jan10:,.2f}, 2024-01-11 Daily TWR={r_jan11 * 100.0:+.2f}%) & preserved SCHG (40 sh)."
     )
 
 

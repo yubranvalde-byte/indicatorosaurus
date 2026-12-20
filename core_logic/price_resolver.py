@@ -56,6 +56,8 @@ TIER1_PARQUET_CANDIDATES = [
 ]
 PORTFOLIO_CACHE_PATH = os.path.join(DATA_DIR, "portfolio_price_cache.parquet")
 FX_CPI_CACHE_PATH = os.path.join(DATA_DIR, "fx_cpi_cache.parquet")
+SPLITS_CACHE_PATH = os.path.join(DATA_DIR, "splits_cache.parquet")
+SPLITS_COLUMNS = ["Ticker", "SplitDate", "SplitRatio"]
 
 MACRO_ORIGIN_DATE = pd.Timestamp("2010-01-01")
 CACHE_TTL_SECONDS = 1800.0      # 30-minute TTL aligned with core_logic/financial_module.py
@@ -115,6 +117,7 @@ _MACRO_FRESHNESS_STATUS = {
 
 _TIER1_MAX_DATE_CACHE = None
 _TIER3_NEGATIVE_CACHE = OrderedDict()  # ticker -> timestamp of last failed external lookup
+_SPLITS_CACHE = {"df": None, "loaded_path": None}
 
 
 def _get_yfinance():
@@ -453,6 +456,8 @@ def clear_resolver_caches():
         })
         _TIER3_NEGATIVE_CACHE.clear()
         _TIER1_MAX_DATE_CACHE = None
+        _SPLITS_CACHE["df"] = None
+        _SPLITS_CACHE["loaded_path"] = None
     gc.collect()
 
 
@@ -665,6 +670,225 @@ def _fetch_tiingo_daily_history(ticker: str, start_ts: pd.Timestamp, end_ts: pd.
     return pd.Series(dtype="float64")
 
 
+def _empty_splits_frame() -> pd.DataFrame:
+    return pd.DataFrame({
+        "Ticker": pd.Series(dtype="object"),
+        "SplitDate": pd.Series(dtype="datetime64[ns]"),
+        "SplitRatio": pd.Series(dtype="float64"),
+    })
+
+
+def _read_splits_cache() -> pd.DataFrame:
+    """Read local `splits_cache.parquet` (cached in memory per path)."""
+    target_path = SPLITS_CACHE_PATH
+    with _CACHE_LOCK:
+        if _SPLITS_CACHE["df"] is not None and _SPLITS_CACHE["loaded_path"] == target_path:
+            return _SPLITS_CACHE["df"].copy()
+
+    if not os.path.exists(target_path):
+        df = _empty_splits_frame()
+    else:
+        try:
+            raw = pd.read_parquet(target_path, engine="pyarrow")
+            if raw is None or raw.empty or not set(SPLITS_COLUMNS).issubset(raw.columns):
+                df = _empty_splits_frame()
+            else:
+                df = raw[SPLITS_COLUMNS].copy()
+                df["Ticker"] = df["Ticker"].astype(str).str.upper().str.strip()
+                df["SplitDate"] = pd.to_datetime(df["SplitDate"], errors="coerce").dt.tz_localize(None).dt.normalize()
+                df["SplitRatio"] = pd.to_numeric(df["SplitRatio"], errors="coerce").astype("float64")
+                df = df.dropna(subset=["Ticker", "SplitDate", "SplitRatio"])
+                df = df[(df["Ticker"] != "") & np.isfinite(df["SplitRatio"]) & (df["SplitRatio"] >= 0.0)].reset_index(drop=True)
+        except Exception as e:
+            print(f"[PriceResolver Splits WARNING] Failed reading splits cache: {e}")
+            df = _empty_splits_frame()
+
+    with _CACHE_LOCK:
+        _SPLITS_CACHE["df"] = df
+        _SPLITS_CACHE["loaded_path"] = target_path
+        return df.copy()
+
+
+def _append_to_splits_cache(new_rows_df: pd.DataFrame) -> None:
+    """
+    Atomically merge split events and checked-ticker sentinel rows (SplitRatio == 0.0)
+    into `splits_cache.parquet`. Real splits dedupe on (Ticker, SplitDate); checked sentinels
+    dedupe on Ticker keeping the latest check date.
+    """
+    if new_rows_df is None or new_rows_df.empty:
+        return
+
+    clean_new = new_rows_df[SPLITS_COLUMNS].copy()
+    clean_new["Ticker"] = clean_new["Ticker"].astype(str).str.upper().str.strip()
+    clean_new["SplitDate"] = pd.to_datetime(clean_new["SplitDate"], errors="coerce").dt.tz_localize(None).dt.normalize()
+    clean_new["SplitRatio"] = pd.to_numeric(clean_new["SplitRatio"], errors="coerce").astype("float64")
+    clean_new = clean_new.dropna(subset=["Ticker", "SplitDate", "SplitRatio"])
+    clean_new = clean_new[(clean_new["Ticker"] != "") & np.isfinite(clean_new["SplitRatio"]) & (clean_new["SplitRatio"] >= 0.0)]
+    if clean_new.empty:
+        return
+
+    target_path = SPLITS_CACHE_PATH
+    with _DISK_WRITE_LOCK:
+        parent_dir = os.path.dirname(os.path.abspath(target_path))
+        if parent_dir:
+            os.makedirs(parent_dir, exist_ok=True)
+        combined = clean_new
+        if os.path.exists(target_path):
+            try:
+                existing = pd.read_parquet(target_path, engine="pyarrow")
+                if existing is not None and not existing.empty and set(SPLITS_COLUMNS).issubset(existing.columns):
+                    ex = existing[SPLITS_COLUMNS].copy()
+                    ex["Ticker"] = ex["Ticker"].astype(str).str.upper().str.strip()
+                    ex["SplitDate"] = pd.to_datetime(ex["SplitDate"], errors="coerce").dt.tz_localize(None).dt.normalize()
+                    ex["SplitRatio"] = pd.to_numeric(ex["SplitRatio"], errors="coerce").astype("float64")
+                    combined = pd.concat([ex, clean_new], ignore_index=True)
+            except Exception as e:
+                print(f"[PriceResolver Splits WARNING] Existing splits cache unreadable, rewriting: {e}")
+
+        real_rows = combined[(combined["SplitRatio"] > 0.0) & (combined["SplitRatio"] != 1.0)].copy()
+        if not real_rows.empty:
+            real_rows = real_rows.sort_values(["Ticker", "SplitDate"], kind="mergesort")
+            real_rows = real_rows.drop_duplicates(subset=["Ticker", "SplitDate"], keep="last")
+
+        sentinels = combined[combined["SplitRatio"] == 0.0].copy()
+        if not sentinels.empty:
+            sentinels = sentinels.sort_values(["Ticker", "SplitDate"], kind="mergesort")
+            sentinels = sentinels.drop_duplicates(subset=["Ticker"], keep="last")
+
+        parts = [p for p in (real_rows, sentinels) if not p.empty]
+        final_df = pd.concat(parts, ignore_index=True) if parts else _empty_splits_frame()
+        final_df = final_df.sort_values(["Ticker", "SplitDate", "SplitRatio"], kind="mergesort").reset_index(drop=True)
+        _atomic_write_parquet(final_df, target_path)
+
+    with _CACHE_LOCK:
+        _SPLITS_CACHE["df"] = final_df
+        _SPLITS_CACHE["loaded_path"] = target_path
+
+
+def record_splits(splits_map: dict, mark_checked: bool = True) -> None:
+    """Persist `{ticker: [(date_str, ratio), ...]}` into the local splits cache."""
+    if not splits_map:
+        return
+    today_dt = _today()
+    rows = []
+    for ticker, events in splits_map.items():
+        t_up = str(ticker or "").upper().strip()
+        if not t_up:
+            continue
+        for dt_val, ratio in (events or ()):
+            try:
+                r_val = float(ratio)
+                ts = _to_naive_timestamp(dt_val)
+            except Exception:
+                continue
+            if np.isfinite(r_val) and r_val > 0.0 and r_val != 1.0:
+                rows.append({"Ticker": t_up, "SplitDate": ts, "SplitRatio": r_val})
+        if mark_checked:
+            rows.append({"Ticker": t_up, "SplitDate": today_dt, "SplitRatio": 0.0})
+    if rows:
+        _append_to_splits_cache(pd.DataFrame(rows, columns=SPLITS_COLUMNS))
+
+
+def _fetch_yfinance_splits(ticker: str) -> tuple[pd.Series, bool]:
+    """Fetch full split history for a single ticker via lazy yfinance `tk.splits`."""
+    yf_mod = _get_yfinance()
+    if yf_mod is None:
+        return pd.Series(dtype="float64"), False
+    try:
+        _effective_http_timeout(HTTP_TIMEOUT)
+        tk = yf_mod.Ticker(ticker)
+        raw_splits = tk.splits
+        if raw_splits is None or len(raw_splits) == 0:
+            return pd.Series(dtype="float64"), True
+        idx = pd.to_datetime(raw_splits.index)
+        if idx.tz is not None:
+            idx = idx.tz_localize(None)
+        s = pd.Series(pd.to_numeric(raw_splits, errors="coerce").to_numpy(dtype="float64"), index=idx.normalize())
+        s = s[np.isfinite(s) & (s > 0.0) & (s != 1.0)].sort_index()
+        s = s[~s.index.duplicated(keep="last")]
+        return s, True
+    except TimeoutError:
+        raise
+    except Exception as e:
+        print(f"[PriceResolver yfinance WARNING] Could not fetch splits for {ticker}: {e}")
+        return pd.Series(dtype="float64"), False
+
+
+def _splits_df_to_map(df: pd.DataFrame, tickers: list | None = None) -> dict[str, list[tuple[str, float]]]:
+    if df is None or df.empty:
+        return {}
+    real = df[(df["SplitRatio"] > 0.0) & (df["SplitRatio"] != 1.0)]
+    if real.empty:
+        return {}
+    if tickers is not None:
+        want = {str(t).upper().strip() for t in tickers if str(t).strip()}
+        real = real[real["Ticker"].isin(want)]
+        if real.empty:
+            return {}
+    out: dict[str, list[tuple[str, float]]] = {}
+    for row in real.sort_values(["Ticker", "SplitDate"], kind="mergesort").itertuples(index=False):
+        out.setdefault(str(row.Ticker), []).append((pd.Timestamp(row.SplitDate).strftime("%Y-%m-%d"), float(row.SplitRatio)))
+    return out
+
+
+def get_cached_splits(tickers: list | None = None) -> dict[str, list[tuple[str, float]]]:
+    """Strictly offline lookup of cached split events `{ticker: [(YYYY-MM-DD, ratio), ...]}`."""
+    df = _read_splits_cache()
+    return _splits_df_to_map(df, tickers=tickers)
+
+
+def resolve_splits(
+    tickers: list,
+    local_only: bool = True,
+    deadline: float | None = None,
+) -> dict[str, list[tuple[str, float]]]:
+    """
+    Return authoritative split events `{ticker: [(YYYY-MM-DD, ratio), ...]}`.
+    Offline by default (`local_only=True`). When `local_only=False`, hydrates unchecked tickers
+    once via yfinance `tk.splits` (bounded by `deadline`) and records a `SplitRatio=0.0` sentinel
+    so zero-split tickers are never re-queried on subsequent requests.
+    """
+    if not tickers:
+        return {}
+    clean_tickers = list(dict.fromkeys(str(t).upper().strip() for t in tickers if str(t).strip()))
+    df = _read_splits_cache()
+
+    if not local_only:
+        checked = set(df.loc[df["SplitRatio"] == 0.0, "Ticker"].tolist()) if not df.empty else set()
+        now_ts = time.time()
+        to_fetch = [
+            t for t in clean_tickers
+            if t not in checked and not _is_negative_cached(f"SPLITS:{t}", now_ts)
+        ]
+        if to_fetch:
+            eff_deadline = deadline if deadline is not None else (time.monotonic() + TIER3_REQUEST_BUDGET_SECONDS)
+            prev_deadline = getattr(_THREAD_LOCAL, "deadline", None)
+            _THREAD_LOCAL.deadline = eff_deadline
+            batch_rows = []
+            try:
+                today_dt = _today()
+                for t_up in to_fetch:
+                    if time.monotonic() >= eff_deadline:
+                        break
+                    try:
+                        s, ok = _fetch_yfinance_splits(t_up)
+                    except TimeoutError:
+                        break
+                    if ok:
+                        for dt_idx, ratio in s.items():
+                            batch_rows.append({"Ticker": t_up, "SplitDate": dt_idx, "SplitRatio": float(ratio)})
+                        batch_rows.append({"Ticker": t_up, "SplitDate": today_dt, "SplitRatio": 0.0})
+                    else:
+                        _record_negative_cache(f"SPLITS:{t_up}", time.time())
+            finally:
+                _THREAD_LOCAL.deadline = prev_deadline
+            if batch_rows:
+                _append_to_splits_cache(pd.DataFrame(batch_rows, columns=SPLITS_COLUMNS))
+                df = _read_splits_cache()
+
+    return _splits_df_to_map(df, tickers=clean_tickers)
+
+
 def _fetch_yfinance_daily_history(ticker: str, start_ts: pd.Timestamp, end_ts: pd.Timestamp):
     """Fetch historical daily close prices via lazy yfinance plus the reported quote currency."""
     yf_mod = _get_yfinance()
@@ -699,7 +923,24 @@ def _fetch_yfinance_daily_history(ticker: str, start_ts: pd.Timestamp, end_ts: p
         idx = pd.to_datetime(hist.index)
         if idx.tz is not None:
             idx = idx.tz_localize(None)
-        s = pd.Series(hist["Close"].to_numpy(dtype="float64"), index=idx.normalize()).sort_index()
+        norm_idx = idx.normalize()
+        # Lazily capture any split events present in the returned history without adding extra requests.
+        # Do not write a checked sentinel here since partial/incremental windows may omit older splits.
+        if "Stock Splits" in hist.columns:
+            try:
+                sp_vals = pd.to_numeric(hist["Stock Splits"], errors="coerce").to_numpy(dtype="float64")
+                sp_mask = np.isfinite(sp_vals) & (sp_vals > 0.0) & (sp_vals != 1.0)
+                if np.any(sp_mask):
+                    t_up = str(ticker).upper().strip()
+                    sp_df = pd.DataFrame({
+                        "Ticker": t_up,
+                        "SplitDate": norm_idx[sp_mask],
+                        "SplitRatio": sp_vals[sp_mask],
+                    })
+                    _append_to_splits_cache(sp_df)
+            except Exception:
+                pass
+        s = pd.Series(hist["Close"].to_numpy(dtype="float64"), index=norm_idx).sort_index()
         s = s[~s.index.duplicated(keep="last")].dropna()
         return s, reported_curr
     except TimeoutError:

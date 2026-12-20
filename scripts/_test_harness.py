@@ -36,11 +36,13 @@ DATA_DIR = os.path.join(PROJECT_ROOT, "data")
 LIVE_PRICE_CACHE_PATH = os.path.join(DATA_DIR, "portfolio_price_cache.parquet")
 LIVE_MACRO_CACHE_PATH = os.path.join(DATA_DIR, "fx_cpi_cache.parquet")
 LIVE_LEDGER_PATH = os.path.join(DATA_DIR, "portfolio_transactions.parquet")
+LIVE_SPLITS_CACHE_PATH = os.path.join(DATA_DIR, "splits_cache.parquet")
 LIVE_SIMFIN_PARQUET_PATH = os.path.join(DATA_DIR, "raw_simfin", "us-shareprices-daily.parquet")
 LIVE_PARQUET_PATHS = (
     LIVE_LEDGER_PATH,
     LIVE_PRICE_CACHE_PATH,
     LIVE_MACRO_CACHE_PATH,
+    LIVE_SPLITS_CACHE_PATH,
     LIVE_SIMFIN_PARQUET_PATH,
 )
 
@@ -309,6 +311,7 @@ class HermeticTestHarness:
         self.ledger_path = ""
         self.price_cache_path = ""
         self.macro_cache_path = ""
+        self.splits_cache_path = ""
 
         self._patches = []
         self._saved_env = {}
@@ -393,11 +396,14 @@ class HermeticTestHarness:
         self.ledger_path = os.path.join(self.tmp_dir, "portfolio_transactions.parquet")
         self.price_cache_path = os.path.join(self.tmp_dir, "portfolio_price_cache.parquet")
         self.macro_cache_path = os.path.join(self.tmp_dir, "fx_cpi_cache.parquet")
+        self.splits_cache_path = os.path.join(self.tmp_dir, "splits_cache.parquet")
 
         if self.copy_price_cache and os.path.exists(LIVE_PRICE_CACHE_PATH):
             shutil.copy2(LIVE_PRICE_CACHE_PATH, self.price_cache_path)
         if self.copy_macro_cache and os.path.exists(LIVE_MACRO_CACHE_PATH):
             shutil.copy2(LIVE_MACRO_CACHE_PATH, self.macro_cache_path)
+        if self.copy_price_cache and os.path.exists(LIVE_SPLITS_CACHE_PATH):
+            shutil.copy2(LIVE_SPLITS_CACHE_PATH, self.splits_cache_path)
 
         for env_key in ("TIINGO_API_KEY", "REFRESH_MACRO_ONLINE"):
             self._saved_env[env_key] = os.environ.pop(env_key, None)
@@ -412,6 +418,10 @@ class HermeticTestHarness:
         for mod in _loaded_module_aliases("price_resolver"):
             self.patch_attr(mod, "PORTFOLIO_CACHE_PATH", self.price_cache_path)
             self.patch_attr(mod, "FX_CPI_CACHE_PATH", self.macro_cache_path)
+            if hasattr(mod, "SPLITS_CACHE_PATH"):
+                self.patch_attr(mod, "SPLITS_CACHE_PATH", self.splits_cache_path)
+            if hasattr(mod, "_fetch_yfinance_splits"):
+                self.patch_attr(mod, "_fetch_yfinance_splits", lambda ticker: (pd.Series(dtype="float64"), True))
             self.patch_attr(
                 mod,
                 "_query_tier1_lake",

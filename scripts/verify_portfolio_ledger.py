@@ -643,6 +643,152 @@ def test_case_8_tase_implicit_agorot_csv_normalization(tmp_dir: str) -> None:
     print("[PASS] Case 8: Implicit-Currency .TA Agorot Normalization, Unscaled Fees, Warnings & Explicit Currency Preservation")
 
 
+def test_case_9_fractional_dust_clamping_and_split_alignment(tmp_dir: str) -> None:
+    """
+    Case 9: Fractional Rounding Dust Clamping (`LAZRQ`) & Price-Verified Split Alignment (`NVDA` vs `SCHG`)
+    Verifies:
+      - `LAZRQ` BUY 73.867, SELL 73.870 (+0.003 sh = 0.004% <= 0.1% and <= 0.01 sh) clamps cleanly
+        to 0.0 open shares with an informational warning in both `import_csv` and `add_transaction`.
+      - Genuine oversells (`BUY 10`, `SELL 10.05`; `BUY 1`, `SELL 1.005`; `BUY 1000`, `SELL 1000.5`)
+        are strictly rejected.
+      - Pre-split `NVDA` (`4 @ $402`, `4 @ $450`, `5 @ $499`, `SELL 13 @ $521`) with authoritative
+        `2024-06-10` 10:1 split aligns to `40 @ $40.20`, `40 @ $45.00`, `50 @ $49.90`, `SELL 130 @ $52.10`
+        while preserving cost basis, realized P&L, Israeli Section 88 tax, and 3-Bucket cash invariance.
+      - Already split-adjusted `SCHG` (`BUY 40 @ $25.00` against `$25.00` split-adjusted price) is NOT
+        double-adjusted.
+    """
+    import price_resolver
+
+    macro = _build_mock_macro_provider({
+        "2023-08-10": (3.70, 100.0),
+        "2023-10-12": (3.95, 100.5),
+        "2023-11-20": (3.73, 101.0),
+        "2024-01-11": (3.74, 101.2),
+        "2024-05-01": (3.72, 102.0),
+    })
+
+    # 1. Fractional dust clamp via import_csv (LAZRQ: 73.867 -> SELL 73.870)
+    dust_csv = "\n".join([
+        "Symbol,Trade Date,Purchase Price,Quantity,Commission,Transaction Type",
+        "LAZRQ,20230810,2.50,73.867,1.0,BUY",
+        "LAZRQ,20240111,1.10,73.870,1.0,SELL",
+    ])
+    led_dust = PortfolioLedger(path=os.path.join(tmp_dir, "case9_dust.parquet"), macro_provider=macro)
+    with warnings.catch_warnings(record=True) as caught_csv:
+        warnings.simplefilter("always")
+        rep = led_dust.import_csv(dust_csv, replace=True, return_report=True)
+    assert rep["status"] == "success" and rep["imported_count"] == 2 and rep["skipped_count"] == 0, rep
+    assert any("Clamped SELL quantity" in w and "LAZRQ" in w for w in rep["warnings"]), rep["warnings"]
+    assert any("Clamped SELL quantity" in str(w.message) for w in caught_csv)
+    snap_dust = led_dust.snapshot(as_of="2024-01-15")
+    assert snap_dust["positions"].empty, "LAZRQ position should close cleanly to 0.0 open shares"
+    _assert_close(float(led_dust.realized_lots().iloc[0]["quantity"]), 73.867, "LAZRQ clamped realized qty")
+
+    # Also verify direct add_transaction clamps dust and rejects genuine oversells
+    led_direct = PortfolioLedger(path=os.path.join(tmp_dir, "case9_direct.parquet"), macro_provider=macro)
+    led_direct.add_transaction("2023-08-10", "LAZRQ", "BUY", quantity=73.867, price=2.50, fee=1.0, currency="USD")
+    with warnings.catch_warnings(record=True) as caught_direct:
+        warnings.simplefilter("always")
+        led_direct.add_transaction("2024-01-11", "LAZRQ", "SELL", quantity=73.870, price=1.10, fee=1.0, currency="USD")
+    assert any("Clamped LAZRQ SELL" in str(w.message) for w in caught_direct)
+    assert led_direct.snapshot(as_of="2024-01-15")["positions"].empty
+
+    for bad_label, b_qty, s_qty in (
+        ("relative+abs exceed (10 vs 10.05)", 10.0, 10.05),
+        ("relative exceed (1 vs 1.005)", 1.0, 1.005),
+        ("abs exceed (1000 vs 1000.5)", 1000.0, 1000.5),
+    ):
+        led_bad = PortfolioLedger(path=os.path.join(tmp_dir, f"case9_bad_{int(b_qty)}.parquet"), macro_provider=macro)
+        led_bad.add_transaction("2023-08-10", "AAPL", "BUY", quantity=b_qty, price=100.0, fee=0.0, currency="USD")
+        try:
+            led_bad.add_transaction("2024-01-11", "AAPL", "SELL", quantity=s_qty, price=110.0, fee=0.0, currency="USD")
+            raise AssertionError(f"Expected ValueError for genuine oversell: {bad_label}")
+        except ValueError:
+            pass
+
+    # 2. Authoritative price-verified split alignment (NVDA 10:1 aligned; SCHG 4:1 NOT double-adjusted)
+    price_resolver.record_splits({
+        "NVDA": [("2024-06-10", 10.0)],
+        "SCHG": [("2024-10-10", 4.0)],
+    })
+
+    def _mock_split_px(tickers, start_date, end_date):
+        grid = pd.date_range(pd.Timestamp(start_date).normalize(), pd.Timestamp(end_date).normalize(), freq="D")
+        df = pd.DataFrame(index=grid, dtype="float64")
+        if "NVDA" in tickers:
+            nv = pd.Series(45.0, index=grid, dtype="float64")
+            for dt_s, px in [("2023-08-10", 42.38), ("2023-10-12", 46.94), ("2023-11-20", 50.41), ("2024-01-11", 54.73)]:
+                ts = pd.Timestamp(dt_s)
+                if ts in nv.index:
+                    nv.loc[ts] = px
+            df["NVDA"] = nv
+        if "SCHG" in tickers:
+            df["SCHG"] = 25.00
+        return df, {t: "USD" for t in tickers}
+
+    sp_csv = "\n".join([
+        "Symbol,Trade Date,Purchase Price,Quantity,Commission,Transaction Type",
+        "NVDA,20230810,402.00,4.0,0.40,BUY",
+        "NVDA,20231012,450.00,4.0,0.40,BUY",
+        "NVDA,20231120,499.00,5.0,0.50,BUY",
+        "NVDA,20240111,521.00,13.0,1.30,SELL",
+        "SCHG,20240501,25.00,40.0,0.00,BUY",
+    ])
+    led_sp = PortfolioLedger(
+        path=os.path.join(tmp_dir, "case9_sp.parquet"),
+        macro_provider=macro,
+        price_provider=_mock_split_px,
+    )
+    sp_rep = led_sp.import_csv(sp_csv, replace=True, return_report=True)
+    assert sp_rep["status"] == "success" and sp_rep["imported_count"] == 5
+
+    tx_sp = led_sp.transactions()
+    nvda_tx = tx_sp[tx_sp["ticker"] == "NVDA"].sort_values("date")
+    _assert_close(float(nvda_tx.iloc[0]["quantity"]), 40.0, "NVDA Lot 1 aligned qty")
+    _assert_close(float(nvda_tx.iloc[0]["price"]), 40.20, "NVDA Lot 1 aligned price")
+    _assert_close(float(nvda_tx.iloc[3]["quantity"]), 130.0, "NVDA SELL aligned qty")
+    _assert_close(float(nvda_tx.iloc[3]["price"]), 52.10, "NVDA SELL aligned price")
+
+    schg_tx = tx_sp[tx_sp["ticker"] == "SCHG"].iloc[0]
+    _assert_close(float(schg_tx["quantity"]), 40.0, "SCHG already-adjusted qty untouched")
+    _assert_close(float(schg_tx["price"]), 25.00, "SCHG already-adjusted price untouched")
+
+    # Compare against unscaled reference for exact tax & 3-bucket cash invariance
+    led_ref = PortfolioLedger(path=os.path.join(tmp_dir, "case9_ref.parquet"), macro_provider=macro)
+    led_ref.add_transaction("2023-08-10", "NVDA", "BUY", quantity=4.0, price=402.00, fee=0.40, currency="USD")
+    led_ref.add_transaction("2023-10-12", "NVDA", "BUY", quantity=4.0, price=450.00, fee=0.40, currency="USD")
+    led_ref.add_transaction("2023-11-20", "NVDA", "BUY", quantity=5.0, price=499.00, fee=0.50, currency="USD")
+    led_ref.add_transaction("2024-01-11", "NVDA", "SELL", quantity=13.0, price=521.00, fee=1.30, currency="USD")
+    led_ref.add_transaction("2024-05-01", "SCHG", "BUY", quantity=40.0, price=25.00, fee=0.00, currency="USD")
+
+    _assert_close(
+        float(led_sp.tax_summary(2024).iloc[0]["capital_gains_tax_ils"]),
+        float(led_ref.tax_summary(2024).iloc[0]["capital_gains_tax_ils"]),
+        "Case 9 Section 88 Tax Invariance",
+    )
+    _assert_close(
+        float(led_sp.realized_lots()["original_cost_ils"].sum()),
+        float(led_ref.realized_lots()["original_cost_ils"].sum()),
+        "Case 9 Cost Basis Invariance",
+    )
+    _assert_close(
+        float(led_sp.realized_lots()["proceeds_ils"].sum()),
+        float(led_ref.realized_lots()["proceeds_ils"].sum()),
+        "Case 9 Proceeds Invariance",
+    )
+    _assert_close(
+        led_sp.capital_buckets()["available_cash"]["USD"],
+        led_ref.capital_buckets()["available_cash"]["USD"],
+        "Case 9 Available Cash Invariance",
+    )
+    _assert_close(
+        led_sp.capital_buckets()["total_invested_capital"]["USD"],
+        led_ref.capital_buckets()["total_invested_capital"]["USD"],
+        "Case 9 Total Invested Capital Invariance",
+    )
+    print("[PASS] Case 9: Fractional Dust Clamping (LAZRQ), Oversell Rejection, & Authoritative Split Alignment (NVDA/SCHG)")
+
+
 def run_all_tests() -> None:
     print("=== AlphaQuant Phase 2: Portfolio Ledger & Israeli Tax Verification Suite ===")
     with HermeticTestHarness(copy_price_cache=True, copy_macro_cache=True) as harness:
@@ -656,6 +802,7 @@ def run_all_tests() -> None:
             test_case_6_yahoo_finance_fault_tolerant_csv_importer,
             test_case_7_zero_price_split_folding_and_pre_split_basis_alignment,
             test_case_8_tase_implicit_agorot_csv_normalization,
+            test_case_9_fractional_dust_clamping_and_split_alignment,
         ):
             reset_all_caches(include_screener=False)
             test_fn(tmp_dir)

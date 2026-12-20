@@ -54,8 +54,10 @@ from portfolio_ledger import (
     PortfolioLedger,
     QTY_EPSILON,
     ROUNDING_TOLERANCE,
+    align_pre_split_dataframe,
     compute_israeli_lot_tax,
     fallback_execution_price,
+    is_sell_rounding_dust,
     sort_transactions_chronologically,
     sweep_available_cash,
 )
@@ -601,6 +603,20 @@ class PortfolioAnalytics:
 
             px_aligned = px_mkt.fillna(0.0)[sec_tickers].astype(np.float64)
             is_usd_mask = np.array([curr_map.get(t, "USD") == "USD" for t in sec_tickers], dtype=bool)
+
+            # Authoritative split alignment (hydrated once per ticker on default provider; offline otherwise)
+            try:
+                from price_resolver import get_cached_splits, resolve_prices as _default_resolve_px, resolve_splits
+                if self.price_provider is _default_resolve_px:
+                    split_events = resolve_splits(sec_tickers, local_only=False)
+                else:
+                    split_events = get_cached_splits(sec_tickers)
+                if split_events:
+                    tx_sorted = align_pre_split_dataframe(tx_sorted, px_df=px_aligned, split_events=split_events)
+                    tx_sorted["tx_date"] = pd.to_datetime(tx_sorted["date"]).dt.normalize()
+                    sec_tx = tx_sorted[tx_sorted["tx_type"].isin(["BUY", "SELL"])].copy()
+            except Exception:
+                pass
         else:
             px_aligned = pd.DataFrame(index=daily_grid)
             is_usd_mask = np.array([], dtype=bool)
@@ -714,7 +730,7 @@ class PortfolioAnalytics:
                 elif tt == "SELL":
                     t_sym = r.ticker
                     held = open_qty.get(t_sym, 0.0)
-                    actual_sell_qty = held if (held > QTY_EPSILON and held < q <= held + ROUNDING_TOLERANCE) else q
+                    actual_sell_qty = held if is_sell_rounding_dust(q, held) else q
                     open_qty[t_sym] = max(0.0, held - actual_sell_qty)
                     if t_sym in ticker_to_col:
                         qty_deltas_arr[day_idx, ticker_to_col[t_sym]] -= actual_sell_qty

@@ -56,6 +56,9 @@ DIVIDEND_WITHHOLDING_RATE = 0.25
 CASH_TICKER = "CASH"
 QTY_EPSILON = 1e-9
 ROUNDING_TOLERANCE = 1e-6
+SELL_DUST_REL_TOLERANCE = 1e-3   # 0.1% of open share balance
+SELL_DUST_ABS_TOLERANCE = 0.01   # 0.01 shares max absolute clamp
+SPLIT_ALIGNMENT_LOG_TOL = math.log(1.35)
 TICKER_REGEX = re.compile(r"^[A-Z0-9][A-Z0-9.\-]{0,14}$")
 SNAPSHOT_CACHE_TTL_SECONDS = 300.0
 SNAPSHOT_CACHE_MAX_SIZE = 16
@@ -312,6 +315,20 @@ def fallback_execution_price(tx_df: pd.DataFrame, ticker: str, as_of_str: str, o
     return 0.0
 
 
+def is_sell_rounding_dust(sell_qty: float, held_qty: float) -> bool:
+    """
+    Return True when a SELL quantity exceeds the open FIFO balance by a negligible broker/split
+    rounding artifact: either <= ROUNDING_TOLERANCE (1e-6) absolute, or BOTH <= 0.01 shares
+    absolute AND <= 0.1% relative to the open balance.
+    """
+    if not (held_qty > QTY_EPSILON and sell_qty > held_qty):
+        return False
+    overshoot = float(sell_qty) - float(held_qty)
+    if overshoot <= ROUNDING_TOLERANCE:
+        return True
+    return (overshoot <= SELL_DUST_ABS_TOLERANCE) and ((overshoot / float(held_qty)) <= SELL_DUST_REL_TOLERANCE)
+
+
 def align_pre_split_transactions(
     tx_items: list,
     px_df: pd.DataFrame = None,
@@ -319,29 +336,141 @@ def align_pre_split_transactions(
     split_events: dict | None = None,
 ) -> list:
     """
-    Safe corporate-action split basis helper (heuristic +/-22% market-price guessing disabled).
-    Returns `tx_items` unchanged unless explicit `split_events` ({ticker: [(date_str, ratio), ...]})
-    are supplied, in which case BUY/SELL rows dated strictly before each split date are scaled.
+    Authoritative corporate-action split basis alignment.
+    - Returns `tx_items` unchanged when no verified `split_events` ({ticker: [(date_str, ratio), ...]})
+      are supplied (blind market-price ratio guessing remains disabled).
+    - When `px_df` is None: scales all BUY/SELL rows strictly prior to each split date directly
+      (backward-compatible explicit-override mode).
+    - When `px_df` is supplied: partitions each ticker's chronological BUY/SELL history into FIFO
+      lot cycles and compares trade prices against split-adjusted `px_df` (strictly `<= trade_date`,
+      never `.bfill()`) vs `px_mkt * S` via symmetric log-distance. Only cycles unambiguously matching
+      as-traded prices (`raw_votes > 0` and `adj_votes == 0`) are scaled (`Q *= S`, `P /= S`, fee
+      untouched); already split-adjusted cycles (e.g., `SCHG`) are never double-adjusted.
     """
     if not tx_items or not split_events:
         return tx_items
 
-    for it in tx_items:
+    norm_events = {}
+    for k, evs in split_events.items():
+        t_up = str(k).upper().strip()
+        clean = []
+        for split_dt, ratio in (evs or ()):
+            r_val = _scalar_float(ratio, 0.0)
+            if r_val <= 0.0 or r_val == 1.0:
+                continue
+            if not allow_reverse and r_val < 1.0:
+                continue
+            clean.append((str(split_dt)[:10], float(r_val)))
+        if clean:
+            norm_events[t_up] = sorted(clean, key=lambda x: x[0])
+
+    if not norm_events:
+        return tx_items
+
+    if px_df is None:
+        for it in tx_items:
+            if it.get("tx_type") not in ("BUY", "SELL"):
+                continue
+            t = str(it.get("ticker", "")).upper().strip()
+            events = norm_events.get(t)
+            if not events:
+                continue
+            it_date = str(it.get("date", ""))[:10]
+            cum_ratio = 1.0
+            for split_dt, r_val in events:
+                if it_date < split_dt:
+                    cum_ratio *= r_val
+            if abs(cum_ratio - 1.0) > 1e-9:
+                it["quantity"] = float(it["quantity"]) * cum_ratio
+                it["price"] = float(it["price"]) / cum_ratio
+        return tx_items
+
+    if px_df.empty:
+        return tx_items
+
+    # Group chronological BUY/SELL items per ticker with verified split events
+    by_ticker = {}
+    for idx, it in enumerate(tx_items):
         if it.get("tx_type") not in ("BUY", "SELL"):
             continue
         t = str(it.get("ticker", "")).upper().strip()
-        events = split_events.get(t)
-        if not events:
+        if t in norm_events and t in px_df.columns:
+            by_ticker.setdefault(t, []).append((idx, it))
+
+    for t, indexed_items in by_ticker.items():
+        s = pd.to_numeric(px_df[t], errors="coerce").astype("float64")
+        s = s[np.isfinite(s) & (s > 0.0)].sort_index()
+        if s.empty:
             continue
-        it_date = str(it.get("date", ""))
-        cum_ratio = 1.0
-        for split_dt, ratio in events:
-            r_val = _scalar_float(ratio, 0.0)
-            if r_val > 0.0 and it_date < str(split_dt):
-                cum_ratio *= r_val
-        if cum_ratio != 1.0:
-            it["quantity"] = float(it["quantity"]) * cum_ratio
-            it["price"] = float(it["price"]) / cum_ratio
+        events = norm_events[t]
+
+        # Canonical chronological order inside this ticker
+        def _sort_key(pair):
+            orig_i, item = pair
+            d_val = str(item.get("date", ""))[:10]
+            tt = str(item.get("tx_type", "")).upper().strip()
+            prio = 0 if tt == "BUY" else 1
+            tie = int(item.get("tx_id", item.get("line", orig_i))) if item.get("tx_id") not in (None, "") else orig_i
+            return (d_val, prio, tie, orig_i)
+
+        ordered = sorted(indexed_items, key=_sort_key)
+
+        # Partition into FIFO lot cycles (closes whenever open balance returns to ~0)
+        cycles = []
+        cur_cycle = []
+        held = 0.0
+        for _, item in ordered:
+            tt = str(item.get("tx_type", "")).upper().strip()
+            q = _scalar_float(item.get("quantity"), 0.0)
+            cur_cycle.append(item)
+            if tt == "BUY":
+                held += q
+            elif tt == "SELL":
+                actual_sell = held if is_sell_rounding_dust(q, held) else q
+                held = max(0.0, held - actual_sell)
+            if held <= QTY_EPSILON and cur_cycle:
+                cycles.append(cur_cycle)
+                cur_cycle = []
+                held = 0.0
+        if cur_cycle:
+            cycles.append(cur_cycle)
+
+        for cycle in cycles:
+            raw_votes = 0
+            adj_votes = 0
+            factors = []
+            for item in cycle:
+                it_date = str(item.get("date", ""))[:10]
+                cum_s = 1.0
+                for split_dt, r_val in events:
+                    if it_date < split_dt:
+                        cum_s *= r_val
+                factors.append(cum_s)
+                if abs(cum_s - 1.0) <= 1e-9:
+                    continue
+                p_tx = _scalar_float(item.get("price"), 0.0)
+                if not p_tx > 0.0:
+                    continue
+                ts = pd.Timestamp(it_date).normalize()
+                prior = s.loc[:ts]
+                if prior.empty:
+                    continue
+                p_mkt = float(prior.iloc[-1])
+                if not p_mkt > 0.0:
+                    continue
+                d_adj = abs(math.log(p_tx / p_mkt))
+                d_raw = abs(math.log(p_tx / (p_mkt * cum_s)))
+                if d_raw <= SPLIT_ALIGNMENT_LOG_TOL and d_adj > SPLIT_ALIGNMENT_LOG_TOL and d_raw < d_adj:
+                    raw_votes += 1
+                elif d_adj <= SPLIT_ALIGNMENT_LOG_TOL and d_adj < d_raw:
+                    adj_votes += 1
+
+            if raw_votes > 0 and adj_votes == 0:
+                for item, cum_s in zip(cycle, factors):
+                    if abs(cum_s - 1.0) > 1e-9:
+                        item["quantity"] = float(item["quantity"]) * cum_s
+                        item["price"] = float(item["price"]) / cum_s
+
     return tx_items
 
 
@@ -1005,6 +1134,33 @@ class PortfolioLedger:
         base = self._empty_frame() if should_replace else self._tx.copy()
         raw_agorot_normalizations = self._normalize_implicit_tase_agorot_candidates(candidates, base)
 
+        # Strictly offline split alignment for candidates matching cached split events + local prices
+        try:
+            from price_resolver import get_cached_splits, resolve_prices as _resolve_px_local
+            cand_sec_tickers = sorted({
+                str(c["ticker"]).upper().strip()
+                for c in candidates
+                if c.get("tx_type") in ("BUY", "SELL") and not c.get("is_zero_price_buy", False)
+            })
+            if cand_sec_tickers:
+                cached_splits = get_cached_splits(cand_sec_tickers)
+                if cached_splits:
+                    sp_tickers = sorted(cached_splits.keys())
+                    sp_cands = [c for c in candidates if str(c["ticker"]).upper().strip() in cached_splits]
+                    sp_min = pd.Timestamp(min(str(c["date"]) for c in sp_cands)).normalize()
+                    sp_max = max(
+                        pd.Timestamp(max(str(c["date"]) for c in sp_cands)).normalize(),
+                        pd.Timestamp.now().normalize(),
+                    )
+                    if self.price_provider is not None:
+                        sp_px_df, _ = self.price_provider(sp_tickers, sp_min, sp_max)
+                    else:
+                        sp_px_df, _ = _resolve_px_local(sp_tickers, sp_min, sp_max, allow_partial=True, local_only=True)
+                    if sp_px_df is not None and not sp_px_df.empty:
+                        align_pre_split_transactions(sp_cands, px_df=sp_px_df, split_events=cached_splits)
+        except Exception:
+            pass
+
         # Combine existing base rows + candidate rows under canonical chronological ordering
         combined_events = []
         if not base.empty:
@@ -1108,11 +1264,11 @@ class PortfolioLedger:
                         lots_for_t.pop(0)
             post_fold_events.append(ev)
 
-        # Pass C: Pre-validate FIFO open lot quantities across base + candidates (dust tolerance = 1e-6).
-        # Heuristic Pass B price-ratio guessing is intentionally disabled (Wave 4B [P3-P0-4]).
+        # Pass C: Pre-validate FIFO open lot quantities across base + candidates (relative + absolute dust clamp).
         open_shares = {}
         accepted_candidates = []
         updated_existing = []
+        dust_warnings = []
         for ev in post_fold_events:
             it = ev["item"]
             t = str(it["ticker"])
@@ -1126,9 +1282,16 @@ class PortfolioLedger:
                     accepted_candidates.append(it)
             elif tt == "SELL":
                 held = open_shares.get(t, 0.0)
-                if held > QTY_EPSILON and held < q <= held + ROUNDING_TOLERANCE:
+                if is_sell_rounding_dust(q, held):
+                    overshoot = q - held
                     it["quantity"] = held
                     open_shares[t] = 0.0
+                    if overshoot > ROUNDING_TOLERANCE:
+                        line_label = f"Line {int(it.get('line', 0))} " if not ev["is_existing"] else ""
+                        dust_warnings.append(
+                            f"{line_label}({t}): Clamped SELL quantity {q:.6g} -> {held:.6g} "
+                            f"(rounding dust {overshoot:.6g} sh, {overshoot / held * 100.0:.4f}%)"
+                        )
                     if ev["is_existing"]:
                         updated_existing.append(it)
                     else:
@@ -1207,7 +1370,7 @@ class PortfolioLedger:
                 f"{n['original_price']:g} -> {n['normalized_price']:g} ILS ({n['method']})"
             )
             for n in normalized_agorot_rows
-        ]
+        ] + dust_warnings
         for w_msg in import_warnings:
             warnings.warn(w_msg)
         if return_report:
@@ -1367,7 +1530,13 @@ class PortfolioLedger:
         lots = state.open_lots.get(r.ticker)
         held = sum(l.qty_open for l in lots) if lots else 0.0
         sell_qty = float(r.quantity)
-        if held > QTY_EPSILON and held < sell_qty <= held + ROUNDING_TOLERANCE:
+        if is_sell_rounding_dust(sell_qty, held):
+            overshoot = sell_qty - held
+            if overshoot > ROUNDING_TOLERANCE:
+                state.warnings.append(
+                    f"{r.date} tx {r.tx_id}: Clamped {r.ticker} SELL {sell_qty:.6g} -> {held:.6g} "
+                    f"(rounding dust {overshoot:.6g} sh, {overshoot / held * 100.0:.4f}%)."
+                )
             sell_qty = held
         if sell_qty > held + QTY_EPSILON:
             raise ValueError(f"{r.date} tx {r.tx_id}: SELL {sell_qty} {r.ticker} exceeds open position {held}.")
@@ -1518,10 +1687,53 @@ class PortfolioLedger:
             fx_now, cpi_now = self._macro_on(as_of_ts)
 
             tickers = sorted(state.open_lots.keys())
+            eff_provider = price_provider if price_provider is not None else self.price_provider
+
+            # Lightweight pre-split alignment: only fetch historical trade-date prices when an
+            # OPEN lot predates an authoritative cached split event.
+            if tickers:
+                try:
+                    from price_resolver import get_cached_splits, resolve_prices as _resolve_px_local
+                    cached_splits = get_cached_splits(tickers)
+                    open_pre_split = {}
+                    earliest_open_dt = None
+                    for t in tickers:
+                        sp_evs = cached_splits.get(t)
+                        if not sp_evs:
+                            continue
+                        lots_t = state.open_lots.get(t)
+                        if not lots_t:
+                            continue
+                        min_buy = min(l.buy_date for l in lots_t)
+                        if any(str(sdt)[:10] > min_buy for sdt, r_val in sp_evs if r_val > 0.0 and r_val != 1.0):
+                            open_pre_split[t] = sp_evs
+                            b_ts = pd.Timestamp(min_buy).normalize()
+                            earliest_open_dt = b_ts if earliest_open_dt is None else min(earliest_open_dt, b_ts)
+                    if open_pre_split and earliest_open_dt is not None:
+                        sp_t_list = sorted(open_pre_split.keys())
+                        if eff_provider is None:
+                            hist_px, _ = _resolve_px_local(
+                                sp_t_list, earliest_open_dt, as_of_ts, allow_partial=True, local_only=True
+                            )
+                        else:
+                            hist_px, _ = eff_provider(sp_t_list, earliest_open_dt, as_of_ts)
+                        if hist_px is not None and not hist_px.empty:
+                            tx_as_of = self._tx[self._tx["date"] <= as_of_str]
+                            aligned_tx = align_pre_split_dataframe(
+                                tx_as_of, px_df=hist_px, split_events=open_pre_split
+                            )
+                            if (
+                                not np.allclose(aligned_tx["quantity"].to_numpy(dtype="float64"), tx_as_of["quantity"].to_numpy(dtype="float64"))
+                                or not np.allclose(aligned_tx["price"].to_numpy(dtype="float64"), tx_as_of["price"].to_numpy(dtype="float64"))
+                            ):
+                                state = self._replay(aligned_tx)
+                                tickers = sorted(state.open_lots.keys())
+                except Exception:
+                    pass
+
             prices = {t: _scalar_float((market_prices or {}).get(t), float("nan")) for t in tickers}
             need = [t for t in tickers if not prices[t] > 0.0]
             if need:
-                eff_provider = price_provider if price_provider is not None else self.price_provider
                 if eff_provider is None:
                     from price_resolver import resolve_prices
                     px_df, _ = resolve_prices(need, as_of_ts - pd.Timedelta(days=10), as_of_ts, allow_partial=True)

@@ -171,6 +171,26 @@ def run_verification():
             f"In-Memory TTL hit = {mem_warm_ms:.3f} ms (zero disk I/O, ceiling < 500ms)."
         )
 
+        # ── 6. Authoritative Splits Cache Persistence, Dedupe & Offline Lookup ───
+        price_resolver.record_splits({
+            "NVDA": [("2024-06-10", 10.0), ("2024-06-10", 10.0), ("2021-07-20", 4.0)],
+            "AAPL": [],
+        }, mark_checked=True)
+        assert os.path.exists(price_resolver.SPLITS_CACHE_PATH), "Missing splits_cache.parquet inside temp dir"
+        sp_norm = os.path.normcase(os.path.abspath(price_resolver.SPLITS_CACHE_PATH))
+        assert os.path.commonpath([tmp_norm, sp_norm]) == tmp_norm, f"Splits cache escaped temp dir: {sp_norm}"
+
+        price_resolver.clear_resolver_caches()
+        cached_nvda = price_resolver.get_cached_splits(["NVDA", "AAPL"])
+        assert cached_nvda.get("NVDA") == [("2021-07-20", 4.0), ("2024-06-10", 10.0)], f"Unexpected NVDA splits: {cached_nvda}"
+        assert "AAPL" not in cached_nvda, f"Expected zero-split AAPL omitted from split map: {cached_nvda}"
+        resolved_local = price_resolver.resolve_splits(["NVDA", "AAPL"], local_only=True)
+        assert resolved_local == cached_nvda
+        # Verify zero-split sentinel prevents re-fetching AAPL when local_only=False
+        resolved_checked = price_resolver.resolve_splits(["NVDA", "AAPL"], local_only=False)
+        assert resolved_checked == cached_nvda
+        print("[6] PASS: Authoritative splits_cache.parquet persistence, dedupe & checked sentinel verified.")
+
         harness.assert_no_network()
 
         print("\n--- Sample Resolved Tail (Last 3 Calendar Days) ---")
