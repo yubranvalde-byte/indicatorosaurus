@@ -332,7 +332,7 @@ def test_fifo_partial_lots_tase_cpi_dividends_and_snapshot(tmp_dir: str) -> None
     csv_path = os.path.join(tmp_dir, "roundtrip.csv")
     ledger.export_csv(csv_path)
     reloaded = PortfolioLedger(path=os.path.join(tmp_dir, "reloaded.parquet"), macro_provider=macro)
-    n_imp = reloaded.import_csv(csv_path, replace=True)
+    n_imp = reloaded.import_csv(csv_path, replace=True, allow_file_path=True)
     assert n_imp == len(ledger.transactions())
     _assert_close(
         reloaded.tax_summary(2024).iloc[0]["capital_gains_tax_ils"],
@@ -348,10 +348,10 @@ def test_case_6_yahoo_finance_fault_tolerant_csv_importer(tmp_dir: str) -> None:
     Verifies:
       - Fuzzy header mapping (`Symbol`, `Date` [quote date] vs `Trade Date` [`YYYYMMDD`], `Purchase Price`, `Commission`, `Transaction Type`, `Comment`).
       - Reverse-chronological sorting (`SELL` appearing before `BUY` in CSV and same-day round-trip `BUY` before `SELL`).
-      - Fractional rounding tolerance (`<= 0.01` shares: `LAZRQ` bought `73.867` sh, sold `73.87` sh -> clamped to `73.867`).
+      - Fractional dust tolerance (`<= 1e-6` shares: `LAZRQ` bought `73.867` sh, sold `73.8670005` sh -> clamped to `73.867`).
       - Skipping rows with `0.0` Purchase Price (`Line 5 (XLK): Missing/Invalid Purchase Price (0.0)`).
       - Skipping watchlist rows missing `Trade Date`, `Transaction Type`, `Quantity`, `Purchase Price` (`Line 6 (BTC-USD)`).
-      - Skipping genuine oversell (`> 0.01` shares: `Line 7 (NVDA)` selling `50` sh when `10` sh held).
+      - Skipping genuine oversell (`> 1e-6` shares: `Line 7 (NVDA)` selling `50` sh when `10` sh held).
     """
     macro = _build_mock_macro_provider({
         "2023-12-05": (3.70, 100.0),
@@ -361,7 +361,7 @@ def test_case_6_yahoo_finance_fault_tolerant_csv_importer(tmp_dir: str) -> None:
     })
     yahoo_csv = "\n".join([
         "Symbol,Current Price,Date,Time,Change,Open,High,Low,Volume,Trade Date,Purchase Price,Quantity,Commission,High Limit,Low Limit,Comment,Transaction Type",
-        "LAZRQ,0.85,2025/05/01,16:00 EDT,-0.02,0.87,0.88,0.84,1200000,20240910,1.10,73.87,1.50,,,Broker 2-dec rounded sell,SELL",
+        "LAZRQ,0.85,2025/05/01,16:00 EDT,-0.02,0.87,0.88,0.84,1200000,20240910,1.10,73.8670005,1.50,,,Broker dust-rounded sell,SELL",
         "LAZRQ,0.85,2025/05/01,16:00 EDT,-0.02,0.87,0.88,0.84,1200000,20231205.0,2.50,73.867,1.50,,,Original fractional buy,BUY",
         "NVDA,115.0,2025/05/01,16:00 EDT,1.20,114.0,116.0,113.5,45000000,20240215,85.00,10.0,,0,0,Core AI position,BUY",
         "XLK,210.0,2025/05/01,16:00 EDT,0.50,209.0,211.0,208.5,5000000,20240520,0.0,15.0,0.0,,,Zero price row,BUY",
@@ -396,21 +396,20 @@ def test_case_6_yahoo_finance_fault_tolerant_csv_importer(tmp_dir: str) -> None:
     tx_df = ledger.transactions()
     lumi_tx = tx_df[tx_df["ticker"] == "LUMI.TA"].iloc[0]
     assert lumi_tx["currency"] == "ILS" and lumi_tx["date"] == "2024-02-15"
-    print("[PASS] Case 6: Yahoo Finance Fault-Tolerant CSV Importer, Fractional Clamping (<=0.01) & Diagnostic Report")
+    print("[PASS] Case 6: Yahoo Finance Fault-Tolerant CSV Importer, Dust Clamping (<=1e-6) & Diagnostic Report")
 
 
 def test_case_7_zero_price_split_folding_and_pre_split_basis_alignment(tmp_dir: str) -> None:
     """
-    Case 7: Corporate Action Split Folding & Pre-Split Basis Alignment (`XLK` & `NVDA`)
+    Case 7: Corporate Action Split Folding (`XLK`) & Heuristic Pass B Disabled (`NVDA`)
     Verifies:
       1. Zero-Price Split Row Folding (`XLK`):
          - `2024-03-31 BUY 12 @ 209.80` + `2025-12-02 BUY 12 @ 0.0` folds into `24.0` open shares
            at `$104.90` avg cost ($2,517.60 total cost preserved, 0 skipped rows, no $0 row emitted).
-      2. Automatic Pre-Split Transaction Basis Alignment (`NVDA` 10:1 split):
-         - Pre-split 2023 BUYs (`4 @ $402.00`, `4 @ $450.00`, `5 @ $499.00`) and `2024-01-11 SELL 13 @ $521.00`
-           are normalized 10:1 against split-adjusted `us-shareprices-daily.parquet` prices (`40 @ $40.20`,
-           `40 @ $45.00`, `50 @ $49.90`, `SELL 130 @ $52.10`), while preserving exact dollar cost,
-           3-Bucket cash balances, and Israeli Section 88 capital gains tax invariance.
+      2. Heuristic Pass B disabled (`NVDA`):
+         - Without an explicit split row or `split_events` table, authentic `NVDA` rows
+           (`4 @ $402.00`, `4 @ $450.00`, `5 @ $499.00`, `SELL 13 @ $521.00`) remain unmutated
+           and preserve exact Section 88 tax and 3-Bucket cash invariance.
     """
     macro = _build_mock_macro_provider({
         "2023-08-10": (3.70, 100.0),
@@ -478,14 +477,14 @@ def test_case_7_zero_price_split_folding_and_pre_split_basis_alignment(tmp_dir: 
 
     nvda_rows = tx_df[tx_df["ticker"] == "NVDA"].sort_values("date")
     assert len(nvda_rows) == 4
-    _assert_close(float(nvda_rows.iloc[0]["quantity"]), 40.0, "NVDA Lot 1 10:1 Adjusted Qty")
-    _assert_close(float(nvda_rows.iloc[0]["price"]), 40.20, "NVDA Lot 1 10:1 Adjusted Price")
-    _assert_close(float(nvda_rows.iloc[1]["quantity"]), 40.0, "NVDA Lot 2 10:1 Adjusted Qty")
-    _assert_close(float(nvda_rows.iloc[1]["price"]), 45.00, "NVDA Lot 2 10:1 Adjusted Price")
-    _assert_close(float(nvda_rows.iloc[2]["quantity"]), 50.0, "NVDA Lot 3 10:1 Adjusted Qty")
-    _assert_close(float(nvda_rows.iloc[2]["price"]), 49.90, "NVDA Lot 3 10:1 Adjusted Price")
-    _assert_close(float(nvda_rows.iloc[3]["quantity"]), 130.0, "NVDA SELL 10:1 Adjusted Qty")
-    _assert_close(float(nvda_rows.iloc[3]["price"]), 52.10, "NVDA SELL 10:1 Adjusted Price")
+    _assert_close(float(nvda_rows.iloc[0]["quantity"]), 4.0, "NVDA Lot 1 Unmutated Qty")
+    _assert_close(float(nvda_rows.iloc[0]["price"]), 402.00, "NVDA Lot 1 Unmutated Price")
+    _assert_close(float(nvda_rows.iloc[1]["quantity"]), 4.0, "NVDA Lot 2 Unmutated Qty")
+    _assert_close(float(nvda_rows.iloc[1]["price"]), 450.00, "NVDA Lot 2 Unmutated Price")
+    _assert_close(float(nvda_rows.iloc[2]["quantity"]), 5.0, "NVDA Lot 3 Unmutated Qty")
+    _assert_close(float(nvda_rows.iloc[2]["price"]), 499.00, "NVDA Lot 3 Unmutated Price")
+    _assert_close(float(nvda_rows.iloc[3]["quantity"]), 13.0, "NVDA SELL Unmutated Qty")
+    _assert_close(float(nvda_rows.iloc[3]["price"]), 521.00, "NVDA SELL Unmutated Price")
 
     # Verify Israeli Section 88 tax and 3-Bucket cash invariance against unscaled reference
     ref_ledger = PortfolioLedger(path=os.path.join(tmp_dir, "ref_unscaled.parquet"), macro_provider=macro)
@@ -510,7 +509,7 @@ def test_case_7_zero_price_split_folding_and_pre_split_basis_alignment(tmp_dir: 
         ref_ledger.capital_buckets()["total_invested_capital"]["USD"],
         "3-Bucket Total Invested Capital Invariance",
     )
-    print("[PASS] Case 7: Zero-Price Split Row Folding (XLK 24 sh @ $104.90) & Pre-Split 10:1 Basis Alignment (NVDA)")
+    print("[PASS] Case 7: Zero-Price Split Row Folding (XLK 24 sh @ $104.90) & Heuristic Pass B Disabled (NVDA)")
 
 
 def run_all_tests() -> None:

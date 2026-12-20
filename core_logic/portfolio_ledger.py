@@ -8,12 +8,17 @@ capital-gains tax calculator (25% on real gains).
 Key rules (per lot, all amounts in ILS):
   OriginalCost      = Q * P_buy  * FX_buy  + Fee_buy  * FX_buy        (FX = 1.0 for ILS assets)
   Proceeds          = Q * P_sell * FX_sell - Fee_sell * FX_sell
-  InflationaryRatio = max(1, FX_sell / FX_buy)    for USD assets
-                      max(1, CPI_sell / CPI_buy)  for ILS assets
-  AdjustedCost      = OriginalCost * InflationaryRatio
-  Proceeds >= AdjustedCost                 -> real gain = Proceeds - AdjustedCost, exempt = AdjustedCost - OriginalCost
-  OriginalCost <= Proceeds < AdjustedCost  -> real gain = 0,                       exempt = Proceeds - OriginalCost
-  Proceeds < OriginalCost                  -> real loss = Proceeds - OriginalCost (offsettable)
+  RawRatio          = FX_sell / FX_buy    for USD assets
+                      CPI_sell / CPI_buy  for ILS assets
+  Gains (Proceeds >= OriginalCost):
+    InflationaryRatio = max(1, RawRatio)
+    AdjustedCost      = OriginalCost * InflationaryRatio
+    Proceeds >= AdjustedCost  -> real gain = Proceeds - AdjustedCost, exempt = AdjustedCost - OriginalCost
+    Proceeds <  AdjustedCost  -> real gain = 0,                       exempt = Proceeds - OriginalCost
+  Losses (Proceeds < OriginalCost) — Israeli Supreme Court *Mozes* (ע"א 3555/15) / Sec. 92(a):
+    InflationaryRatio = min(1, RawRatio)
+    AdjustedCost      = OriginalCost * InflationaryRatio
+    real loss         = min(0, Proceeds - AdjustedCost)   (negative inflationary amount non-deductible)
 
 Annual tax: 25% * max(0, real gains - (current-year real losses + carried-forward losses)).
 Dividends: flat 25% withholding on the gross ILS amount.
@@ -24,10 +29,15 @@ The FIFO replay is an inherently sequential state machine, so it is a plain Pyth
 transactions; the NumPy-vectorization mandate covers factor normalization, not lot accounting.
 """
 
+import io
 import math
 import os
+import re
+import threading
+import time
+import uuid
 import warnings
-from collections import deque
+from collections import OrderedDict, deque
 from dataclasses import dataclass, field, asdict
 
 import numpy as np
@@ -45,7 +55,10 @@ CAPITAL_GAINS_TAX_RATE = 0.25
 DIVIDEND_WITHHOLDING_RATE = 0.25
 CASH_TICKER = "CASH"
 QTY_EPSILON = 1e-9
-ROUNDING_TOLERANCE = 0.01
+ROUNDING_TOLERANCE = 1e-6
+TICKER_REGEX = re.compile(r"^[A-Z0-9][A-Z0-9.\-]{0,14}$")
+SNAPSHOT_CACHE_TTL_SECONDS = 300.0
+SNAPSHOT_CACHE_MAX_SIZE = 16
 CANONICAL_SPLIT_FACTORS = (2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 50)
 SPLIT_RATIO_TOLERANCE = 0.22
 TX_TYPE_PRIORITY = {
@@ -178,205 +191,168 @@ def _resolve_csv_columns(raw_columns) -> tuple:
     return col_map, label_map
 
 
-def _match_canonical_split_factor(p_tx: float, p_mkt: float, allow_reverse: bool = True) -> float:
-    """
-    Compare execution price p_tx against split-adjusted market price p_mkt on the transaction date.
-    Returns scale factor S such that Q_adj = Q_tx * S and P_adj = P_tx / S:
-      - Forward split: r = p_tx / p_mkt within +/- 22% of S in CANONICAL_SPLIT_FACTORS -> float(S)
-      - Reverse split: r_rev = p_mkt / p_tx within +/- 22% of S in CANONICAL_SPLIT_FACTORS -> 1.0 / float(S)
-      - Otherwise returns 1.0.
-    """
-    if not (p_tx > 0.0 and p_mkt > 0.0) or math.isnan(p_tx) or math.isnan(p_mkt):
-        return 1.0
-    r = p_tx / p_mkt
-    if abs(r - 1.0) <= SPLIT_RATIO_TOLERANCE:
-        return 1.0
-    if r > 1.0:
-        best_s = min(CANONICAL_SPLIT_FACTORS, key=lambda s: abs(r - s) / s)
-        if abs(r - best_s) / best_s <= SPLIT_RATIO_TOLERANCE:
-            return float(best_s)
-    elif allow_reverse and r < 1.0:
-        r_rev = p_mkt / p_tx
-        best_s = min(CANONICAL_SPLIT_FACTORS, key=lambda s: abs(r_rev - s) / s)
-        if abs(r_rev - best_s) / best_s <= SPLIT_RATIO_TOLERANCE:
-            return 1.0 / float(best_s)
-    return 1.0
+def is_valid_ticker(ticker: str) -> bool:
+    """Validate security ticker against a strict allowlist (prevents HTML/JS/path injection)."""
+    return bool(TICKER_REGEX.match(str(ticker or "").upper().strip()))
 
 
-def _lookup_market_price_on_date(px_df: pd.DataFrame, ticker: str, date_str: str) -> float:
-    """Lookup resolved split-adjusted market price for `ticker` on or immediately before `date_str`."""
-    if px_df is None or px_df.empty or ticker not in px_df.columns:
-        return 0.0
-    col = px_df[ticker]
-    valid = col[col > 0.0].dropna()
-    if valid.empty:
-        return 0.0
-    ts = pd.Timestamp(date_str).normalize()
-    if ts in valid.index:
-        return float(valid.loc[ts])
-    prior = valid.loc[:ts]
-    if not prior.empty:
-        return float(prior.iloc[-1])
-    after = valid.loc[ts : ts + pd.Timedelta(days=7)]
-    if not after.empty:
-        return float(after.iloc[0])
+def sort_transactions_chronologically(df: pd.DataFrame, tie_breaker: str = "tx_id") -> pd.DataFrame:
+    """
+    Canonical chronological ordering shared across ledger normalization, replay, and analytics:
+      Within the same calendar day:
+        0. CASH_DEPOSIT
+        1. DIVIDEND
+        2. SELL (cross-ticker rotation out — no same-day BUY on same ticker)
+        3. BUY  (same-day same-ticker intraday round-trip buy leg)
+        4. SELL (same-day same-ticker intraday round-trip sell leg)
+        5. BUY  (cross-ticker rotation in — no same-day SELL on same ticker)
+        6. CASH_WITHDRAWAL
+      Tie-broken deterministically by `tie_breaker` (default: 'tx_id').
+    """
+    if df is None or df.empty:
+        return df.copy() if isinstance(df, pd.DataFrame) else df
+
+    work = df.copy()
+    d_col = work["date"].astype(str)
+    t_col = work["ticker"].astype(str).str.upper().str.strip()
+    tt_col = work["tx_type"].astype(str).str.upper().str.strip()
+
+    buy_mask = tt_col == "BUY"
+    sell_mask = tt_col == "SELL"
+    buy_pairs = set(zip(d_col[buy_mask], t_col[buy_mask]))
+    sell_pairs = set(zip(d_col[sell_mask], t_col[sell_mask]))
+
+    prios = []
+    for d_val, t_val, tt_val in zip(d_col, t_col, tt_col):
+        if tt_val == "CASH_DEPOSIT":
+            prios.append(0)
+        elif tt_val == "DIVIDEND":
+            prios.append(1)
+        elif tt_val == "SELL":
+            prios.append(4 if (d_val, t_val) in buy_pairs else 2)
+        elif tt_val == "BUY":
+            prios.append(3 if (d_val, t_val) in sell_pairs else 5)
+        elif tt_val == "CASH_WITHDRAWAL":
+            prios.append(6)
+        else:
+            prios.append(9)
+
+    work["_canon_date"] = d_col
+    work["_canon_prio"] = prios
+    sort_cols = ["_canon_date", "_canon_prio"]
+    if tie_breaker and tie_breaker in work.columns:
+        sort_cols.append(tie_breaker)
+    work = work.sort_values(sort_cols, kind="mergesort").drop(columns=["_canon_date", "_canon_prio"]).reset_index(drop=True)
+    return work
+
+
+def _canonical_sort_events(events: list) -> list:
+    """Apply canonical same-day ordering to import_csv combined event dicts."""
+    if not events:
+        return events
+    buy_pairs = set()
+    sell_pairs = set()
+    for ev in events:
+        it = ev["item"]
+        tt = str(it.get("tx_type", "")).upper().strip()
+        key = (str(it.get("date", "")), str(it.get("ticker", "")).upper().strip())
+        if tt == "BUY":
+            buy_pairs.add(key)
+        elif tt == "SELL":
+            sell_pairs.add(key)
+
+    def _ev_key(ev):
+        it = ev["item"]
+        d_val = str(it.get("date", ""))
+        t_val = str(it.get("ticker", "")).upper().strip()
+        tt = str(it.get("tx_type", "")).upper().strip()
+        if tt == "CASH_DEPOSIT":
+            prio = 0
+        elif tt == "DIVIDEND":
+            prio = 1
+        elif tt == "SELL":
+            prio = 4 if (d_val, t_val) in buy_pairs else 2
+        elif tt == "BUY":
+            prio = 3 if (d_val, t_val) in sell_pairs else 5
+        elif tt == "CASH_WITHDRAWAL":
+            prio = 6
+        else:
+            prio = 9
+        if ev.get("is_existing"):
+            return (d_val, prio, 0, int(it.get("tx_id", 0)))
+        return (d_val, prio, 1, int(it.get("line", 0)))
+
+    return sorted(events, key=_ev_key)
+
+
+def fallback_execution_price(tx_df: pd.DataFrame, ticker: str, as_of_str: str, open_lots=None) -> float:
+    """
+    Standardized unpriced-ticker fallback price rule shared across Ledger snapshot and Analytics:
+    returns the latest executed BUY or SELL price on or before `as_of_str`, falling back to the
+    most recent open lot's cost price if no matching tx_df row exists.
+    """
+    if tx_df is not None and not tx_df.empty:
+        t_up = str(ticker).upper().strip()
+        mask = (
+            (tx_df["ticker"].astype(str).str.upper().str.strip() == t_up)
+            & (tx_df["tx_type"].isin(["BUY", "SELL"]))
+            & (tx_df["date"].astype(str) <= str(as_of_str))
+            & (tx_df["price"].astype("float64") > 0.0)
+        )
+        sub = tx_df.loc[mask]
+        if not sub.empty:
+            sub = sort_transactions_chronologically(sub, tie_breaker="tx_id")
+            return _scalar_float(sub["price"].iloc[-1], 0.0)
+    if open_lots:
+        return _scalar_float(open_lots[-1].price, 0.0)
     return 0.0
 
 
-def align_pre_split_transactions(tx_items: list, px_df: pd.DataFrame, allow_reverse: bool = True) -> list:
+def align_pre_split_transactions(
+    tx_items: list,
+    px_df: pd.DataFrame = None,
+    allow_reverse: bool = True,
+    split_events: dict | None = None,
+) -> list:
     """
-    Deterministic split-basis alignment pass across chronological BUY/SELL transaction dicts.
-    Compares each transaction's execution price P_tx against P_{mkt, t} from `px_df`.
-    When r = P_tx / P_{mkt, t} (or P_{mkt, t} / P_tx for reverse splits) falls within +/- 22%
-    of a canonical split integer S in {2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 50} and normalizing
-    the lot sequence preserves non-negative FIFO share balances, normalizes:
-      Q_adj = Q_tx * S,  P_adj = P_tx / S  (preserving Q_adj * P_adj == Q_tx * P_tx and fees).
+    Safe corporate-action split basis helper (heuristic +/-22% market-price guessing disabled).
+    Returns `tx_items` unchanged unless explicit `split_events` ({ticker: [(date_str, ratio), ...]})
+    are supplied, in which case BUY/SELL rows dated strictly before each split date are scaled.
     """
-    if not tx_items or px_df is None or px_df.empty:
+    if not tx_items or not split_events:
         return tx_items
 
-    by_ticker = {}
     for it in tx_items:
-        if it.get("tx_type") in ("BUY", "SELL") and not it.get("is_zero_price_buy", False):
-            by_ticker.setdefault(str(it["ticker"]), []).append(it)
-
-    for ticker, t_items in by_ticker.items():
-        if ticker.endswith(".TA") or ticker not in px_df.columns:
+        if it.get("tx_type") not in ("BUY", "SELL"):
             continue
-
-        item_factors = []
-        item_mkt_prices = []
-        for it in t_items:
-            p_mkt = _lookup_market_price_on_date(px_df, ticker, str(it["date"]))
-            p_tx = float(it["price"])
-            s_i = _match_canonical_split_factor(p_tx, p_mkt, allow_reverse=allow_reverse) if p_mkt > 0.0 else None
-            item_factors.append(s_i)
-            item_mkt_prices.append(p_mkt)
-
-        if all(s is None or s == 1.0 for s in item_factors):
+        t = str(it.get("ticker", "")).upper().strip()
+        events = split_events.get(t)
+        if not events:
             continue
-
-        # Partition into FIFO cycles if unscaled shares are non-negative at every step
-        cycles = []
-        curr_cycle = []
-        rem_open = 0.0
-        unscaled_valid = True
-
-        for it, s_i, p_mkt in zip(t_items, item_factors, item_mkt_prices):
-            q = float(it["quantity"])
-            curr_cycle.append((it, s_i, p_mkt))
-            if it["tx_type"] == "BUY":
-                rem_open += q
-            else:
-                if q > rem_open + ROUNDING_TOLERANCE:
-                    unscaled_valid = False
-                    break
-                rem_open = max(0.0, rem_open - q)
-                if rem_open <= ROUNDING_TOLERANCE:
-                    rem_open = 0.0
-                    cycles.append(("closed", curr_cycle))
-                    curr_cycle = []
-
-        if unscaled_valid and curr_cycle:
-            cycles.append(("open", curr_cycle))
-
-        if unscaled_valid:
-            for cyc_type, cyc in cycles:
-                valid_s = [s for _, s, _ in cyc if s is not None]
-                if not valid_s or all(s == 1.0 for s in valid_s):
-                    continue
-
-                if cyc_type == "closed":
-                    # In a balanced closed cycle (sum(BUY) ~= sum(SELL)), all lots in the pre-split
-                    # regime must be scaled by the same factor S to preserve FIFO balance closure.
-                    non_unit = [s for s in valid_s if s != 1.0]
-                    if not non_unit:
-                        continue
-                    best_s = max(set(non_unit), key=lambda x: non_unit.count(x))
-                    # Verify all priced items in the cycle align with best_s within tolerance
-                    all_consistent = True
-                    for it_c, _, p_mkt_c in cyc:
-                        if p_mkt_c > 0.0:
-                            aligned_p = float(it_c["price"]) / best_s
-                            rel_diff = abs(aligned_p - p_mkt_c) / p_mkt_c
-                            if rel_diff > SPLIT_RATIO_TOLERANCE + 0.03:
-                                all_consistent = False
-                                break
-                    if all_consistent:
-                        for it_c, _, _ in cyc:
-                            it_c["quantity"] = float(it_c["quantity"]) * best_s
-                            it_c["price"] = float(it_c["price"]) / best_s
-                else:
-                    # Open cycle
-                    has_sells = any(it_c["tx_type"] == "SELL" for it_c, _, _ in cyc)
-                    if not has_sells:
-                        for it_c, s_c, _ in cyc:
-                            if s_c is not None and s_c != 1.0:
-                                it_c["quantity"] = float(it_c["quantity"]) * s_c
-                                it_c["price"] = float(it_c["price"]) / s_c
-                    else:
-                        non_unit = [s for s in valid_s if s != 1.0]
-                        best_s = max(set(non_unit), key=lambda x: non_unit.count(x)) if non_unit else 1.0
-                        all_consistent = best_s != 1.0 and all(
-                            abs((float(it_c["price"]) / best_s) - p_mkt_c) / p_mkt_c <= SPLIT_RATIO_TOLERANCE + 0.03
-                            for it_c, _, p_mkt_c in cyc if p_mkt_c > 0.0
-                        )
-                        if all_consistent:
-                            for it_c, _, _ in cyc:
-                                it_c["quantity"] = float(it_c["quantity"]) * best_s
-                                it_c["price"] = float(it_c["price"]) / best_s
-                        else:
-                            # Test individual scaling for FIFO non-negativity
-                            test_open = 0.0
-                            ind_ok = True
-                            for it_c, s_c, _ in cyc:
-                                s_eff = s_c if s_c is not None else 1.0
-                                q_scaled = float(it_c["quantity"]) * s_eff
-                                if it_c["tx_type"] == "BUY":
-                                    test_open += q_scaled
-                                else:
-                                    if q_scaled > test_open + ROUNDING_TOLERANCE:
-                                        ind_ok = False
-                                        break
-                                    test_open = max(0.0, test_open - q_scaled)
-                            if ind_ok:
-                                for it_c, s_c, _ in cyc:
-                                    s_eff = s_c if s_c is not None else 1.0
-                                    if s_eff != 1.0:
-                                        it_c["quantity"] = float(it_c["quantity"]) * s_eff
-                                        it_c["price"] = float(it_c["price"]) / s_eff
-        else:
-            # Unscaled sequence had an apparent oversell (e.g. pre-split BUY followed by post-split SELL).
-            # Check if individual split factors restore non-negative FIFO balances.
-            test_open = 0.0
-            ind_ok = True
-            for it, s_i in zip(t_items, item_factors):
-                s_eff = s_i if s_i is not None else 1.0
-                q_scaled = float(it["quantity"]) * s_eff
-                if it["tx_type"] == "BUY":
-                    test_open += q_scaled
-                else:
-                    if q_scaled > test_open + ROUNDING_TOLERANCE:
-                        ind_ok = False
-                        break
-                    test_open = max(0.0, test_open - q_scaled)
-            if ind_ok:
-                for it, s_i in zip(t_items, item_factors):
-                    s_eff = s_i if s_i is not None else 1.0
-                    if s_eff != 1.0:
-                        it["quantity"] = float(it["quantity"]) * s_eff
-                        it["price"] = float(it["price"]) / s_eff
-
+        it_date = str(it.get("date", ""))
+        cum_ratio = 1.0
+        for split_dt, ratio in events:
+            r_val = _scalar_float(ratio, 0.0)
+            if r_val > 0.0 and it_date < str(split_dt):
+                cum_ratio *= r_val
+        if cum_ratio != 1.0:
+            it["quantity"] = float(it["quantity"]) * cum_ratio
+            it["price"] = float(it["price"]) / cum_ratio
     return tx_items
 
 
-def align_pre_split_dataframe(tx_df: pd.DataFrame, px_df: pd.DataFrame, allow_reverse: bool = True) -> pd.DataFrame:
-    """Apply `align_pre_split_transactions` to a transaction DataFrame copy and return it."""
-    if tx_df is None or tx_df.empty or px_df is None or px_df.empty:
-        return tx_df
+def align_pre_split_dataframe(
+    tx_df: pd.DataFrame,
+    px_df: pd.DataFrame = None,
+    allow_reverse: bool = True,
+    split_events: dict | None = None,
+) -> pd.DataFrame:
+    """Safe DataFrame wrapper for `align_pre_split_transactions` (pass-through when no `split_events`)."""
+    if tx_df is None or tx_df.empty or not split_events:
+        return tx_df.copy() if isinstance(tx_df, pd.DataFrame) else tx_df
     df_out = tx_df.copy()
     records = df_out.to_dict(orient="records")
-    align_pre_split_transactions(records, px_df, allow_reverse=allow_reverse)
+    align_pre_split_transactions(records, px_df=px_df, allow_reverse=allow_reverse, split_events=split_events)
     df_out["quantity"] = [float(r["quantity"]) for r in records]
     df_out["price"] = [float(r["price"]) for r in records]
     return df_out
@@ -415,19 +391,23 @@ class Transaction:
         if tx_type not in TX_TYPES:
             raise ValueError(f"Invalid tx_type '{tx_type}'. Expected one of {TX_TYPES}.")
 
-        raw_ccy = str(currency).upper().strip()
+        ticker = str(ticker or "").upper().strip()
+        if tx_type in CASH_TX_TYPES:
+            ticker = CASH_TICKER
+            price = 1.0
+        elif not ticker or ticker == CASH_TICKER:
+            raise ValueError(f"{tx_type} requires a security ticker.")
+        elif not is_valid_ticker(ticker):
+            raise ValueError(f"Invalid ticker '{ticker}'. Must match {TICKER_REGEX.pattern}.")
+
+        raw_ccy = str(currency or "").upper().strip()
         if raw_ccy in ("ILA", "AGOROT", "AG"):
             currency = "ILS"
-            price = _scalar_float(price, 1.0) / 100.0
+            price = _scalar_float(price, float("nan")) / 100.0
         else:
             currency = raw_ccy
-
-        ticker = str(ticker or "").upper().strip()
-        if ticker.endswith(".TA"):
-            currency = "ILS"
-            p_val = _scalar_float(price, 1.0)
-            if p_val > 200.0:
-                price = p_val / 100.0
+            if ticker.endswith(".TA") and currency in ("", "USD"):
+                currency = "ILS"
 
         if currency not in CURRENCIES:
             raise ValueError(f"Invalid currency '{currency}'. Expected one of {CURRENCIES}.")
@@ -439,12 +419,6 @@ class Transaction:
         if ts.normalize() > pd.Timestamp.now().normalize():
             raise ValueError(f"Transaction date {ts.date()} is in the future.")
 
-        ticker = str(ticker or "").upper().strip()
-        if tx_type in CASH_TX_TYPES:
-            ticker = CASH_TICKER
-            price = 1.0
-        elif not ticker or ticker == CASH_TICKER:
-            raise ValueError(f"{tx_type} requires a security ticker.")
         if ticker.endswith(".TA") and currency != "ILS":
             raise ValueError(f"TASE security {ticker} must be recorded in ILS (got {currency}).")
 
@@ -488,6 +462,11 @@ class LedgerState:
     available_cash: dict = field(default_factory=lambda: {c: 0.0 for c in CURRENCIES})
     total_invested_capital: dict = field(default_factory=lambda: {c: 0.0 for c in CURRENCIES})
     withdrawn_capital: dict = field(default_factory=lambda: {c: 0.0 for c in CURRENCIES})
+    total_invested_capital_usd: float = 0.0
+    total_invested_capital_ils: float = 0.0
+    withdrawn_capital_usd: float = 0.0
+    withdrawn_capital_ils: float = 0.0
+    cumulative_dividend_withholding_ils: float = 0.0
     warnings: list = field(default_factory=list)
 
 
@@ -541,15 +520,22 @@ def compute_israeli_lot_tax(quantity, buy_price, buy_fee, sell_price, sell_fee, 
 
     original_cost = (q * _scalar_float(buy_price) + _scalar_float(buy_fee)) * conv_buy
     proceeds = (q * _scalar_float(sell_price) - _scalar_float(sell_fee)) * conv_sell
-    ratio = max(1.0, fx_s / fx_b) if is_usd else max(1.0, cpi_s / cpi_b)
-    adjusted_cost = original_cost * ratio
+    raw_ratio = (fx_s / fx_b) if is_usd else (cpi_s / cpi_b)
 
-    if proceeds >= adjusted_cost:
-        real_gain, inflationary_gain, real_loss = proceeds - adjusted_cost, adjusted_cost - original_cost, 0.0
-    elif proceeds >= original_cost:
-        real_gain, inflationary_gain, real_loss = 0.0, proceeds - original_cost, 0.0
+    if proceeds >= original_cost:
+        # Section 88: negative inflationary amount never increases taxable gain above nominal ILS gain
+        ratio = max(1.0, raw_ratio)
+        adjusted_cost = original_cost * ratio
+        if proceeds >= adjusted_cost:
+            real_gain, inflationary_gain, real_loss = proceeds - adjusted_cost, adjusted_cost - original_cost, 0.0
+        else:
+            real_gain, inflationary_gain, real_loss = 0.0, proceeds - original_cost, 0.0
     else:
-        real_gain, inflationary_gain, real_loss = 0.0, 0.0, proceeds - original_cost
+        # Mozes (ע"א 3555/15) / Section 92(a): FX depreciation / CPI deflation is non-deductible on losses
+        ratio = min(1.0, raw_ratio)
+        adjusted_cost = original_cost * ratio
+        real_gain, inflationary_gain = 0.0, 0.0
+        real_loss = min(0.0, proceeds - adjusted_cost)
 
     return {
         "original_cost_ils": _scalar_float(original_cost),
@@ -590,10 +576,12 @@ class PortfolioLedger:
         self.price_provider = price_provider
         self.carry_forward_losses = bool(carry_forward_losses)
         self.offset_dividends = bool(offset_dividends)
+        self._lock = threading.RLock()
+        self._mutation_version = 0
         self._tx = self._load()
         self._state = None
         self._macro = None
-        self._snapshot_cache = {}
+        self._snapshot_cache = OrderedDict()
 
     # ── Persistence ──────────────────────────────────────────────────────────
 
@@ -615,14 +603,11 @@ class PortfolioLedger:
             df[c] = df[c].astype("float64")
         for c in ("date", "ticker", "tx_type", "currency", "notes"):
             df[c] = df[c].fillna("").astype(str)
-        # Self-heal / normalize TASE (.TA) transactions quoted in Agorot (> 200.0)
+        # Ensure TASE (.TA) currency tag is ILS without altering persisted price magnitudes
         mask_ta = df["ticker"].str.upper().str.strip().str.endswith(".TA")
         if mask_ta.any():
             df.loc[mask_ta, "currency"] = "ILS"
-            mask_agorot = mask_ta & (df["price"] > 200.0)
-            if mask_agorot.any():
-                df.loc[mask_agorot, "price"] = df.loc[mask_agorot, "price"] / 100.0
-        return df.sort_values(["date", "tx_id"], kind="mergesort").reset_index(drop=True)
+        return sort_transactions_chronologically(df, tie_breaker="tx_id")
 
     def _load(self) -> pd.DataFrame:
         if not os.path.exists(self.path):
@@ -634,23 +619,35 @@ class PortfolioLedger:
         return self._normalize_frame(df)
 
     def _persist(self) -> None:
-        os.makedirs(os.path.dirname(os.path.abspath(self.path)), exist_ok=True)
-        tmp_path = self.path + ".tmp"
-        self._tx.to_parquet(tmp_path, engine="pyarrow", compression="snappy", index=False)
-        os.replace(tmp_path, self.path)
+        parent_dir = os.path.dirname(os.path.abspath(self.path))
+        if parent_dir:
+            os.makedirs(parent_dir, exist_ok=True)
+        tmp_path = f"{self.path}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp"
+        try:
+            self._tx.to_parquet(tmp_path, engine="pyarrow", compression="snappy", index=False)
+            os.replace(tmp_path, self.path)
+        except Exception:
+            try:
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+            except OSError:
+                pass
+            raise
 
     def _commit(self, candidate: pd.DataFrame) -> None:
         """Validate a candidate ledger by full FIFO replay; persist only if replay succeeds."""
-        candidate = self._normalize_frame(candidate)
-        previous = (self._tx, self._state, self._macro)
-        self._tx, self._state, self._macro = candidate, None, None
-        self._snapshot_cache.clear()
-        try:
-            self.rebuild()
-        except Exception:
-            self._tx, self._state, self._macro = previous
-            raise
-        self._persist()
+        with self._lock:
+            candidate = self._normalize_frame(candidate)
+            previous = (self._tx, self._state, self._macro)
+            self._tx, self._state, self._macro = candidate, None, None
+            self._snapshot_cache.clear()
+            try:
+                self.rebuild()
+            except Exception:
+                self._tx, self._state, self._macro = previous
+                raise
+            self._mutation_version += 1
+            self._persist()
 
     # ── Mutations ────────────────────────────────────────────────────────────
 
@@ -659,43 +656,69 @@ class PortfolioLedger:
 
     def add_transaction(self, date, ticker, tx_type, quantity, price=1.0, fee=0.0, currency="USD", notes="") -> int:
         """Validate, FIFO-check (e.g. no overselling), persist. Returns the new tx_id."""
-        tx = Transaction.build(self._next_tx_id(), date, ticker, tx_type, quantity, price, fee, currency, notes)
-        self._commit(pd.concat([self._tx, pd.DataFrame([asdict(tx)])], ignore_index=True))
-        return tx.tx_id
+        with self._lock:
+            tx = Transaction.build(self._next_tx_id(), date, ticker, tx_type, quantity, price, fee, currency, notes)
+            self._commit(pd.concat([self._tx, pd.DataFrame([asdict(tx)])], ignore_index=True))
+            return tx.tx_id
 
     def remove_transaction(self, tx_id: int) -> None:
-        if int(tx_id) not in set(self._tx["tx_id"]):
-            raise KeyError(f"tx_id {tx_id} not found.")
-        self._commit(self._tx[self._tx["tx_id"] != int(tx_id)])
+        with self._lock:
+            if int(tx_id) not in set(self._tx["tx_id"]):
+                raise KeyError(f"tx_id {tx_id} not found.")
+            self._commit(self._tx[self._tx["tx_id"] != int(tx_id)])
 
     def delete_transaction(self, tx_id: int) -> bool:
         """Safe transaction deletion returning True on success, False if tx_id not found."""
-        if int(tx_id) not in set(self._tx["tx_id"]):
-            return False
-        self.remove_transaction(tx_id)
-        return True
+        with self._lock:
+            if int(tx_id) not in set(self._tx["tx_id"]):
+                return False
+            self.remove_transaction(tx_id)
+            return True
 
     def clear(self) -> None:
         """Clear all transactions from the ledger and persist empty state."""
-        self._commit(self._empty_frame())
+        with self._lock:
+            self._commit(self._empty_frame())
 
-    def import_csv(self, csv_source: str, replace: bool = False, merge: bool = False, return_report: bool = False):
+    def import_csv(
+        self,
+        csv_source,
+        replace: bool = False,
+        merge: bool = False,
+        return_report: bool = False,
+        allow_file_path: bool = False,
+    ):
         """
         Fault-tolerant, schema-adaptive CSV transaction importer supporting both internal AlphaQuant CSVs
         and third-party brokerage exports (e.g., Yahoo Finance `portfolio.csv`).
 
-        Features:
-          - Fuzzy case-insensitive column resolution with priority rules (`Trade Date` > `Date`, `Purchase Price` > `Price`).
-          - Flexible date parsing (`YYYYMMDD` integers/floats, `YYYY-MM-DD`, `YYYY/MM/DD`, `DD/MM/YYYY`).
-          - Chronological & same-day ordering (`BUY` before `SELL` on identical dates).
-          - Fractional broker rounding tolerance (`<= 0.01` shares clamped to open lot balance).
-          - Row-by-row diagnostic reporting with 1-based CSV line numbers and missing/invalid field details.
-
-        Returns `int` (imported count) when `return_report=False`, or a diagnostic dictionary when `return_report=True`.
+        Security: raw string inputs are ALWAYS parsed via `io.StringIO` unless `allow_file_path=True`
+        or an explicit `os.PathLike` object is supplied.
         """
-        import io
-        if isinstance(csv_source, str) and ("\n" in csv_source or "," in csv_source) and not os.path.exists(csv_source):
-            src = io.StringIO(csv_source)
+        with self._lock:
+            return self._import_csv_locked(
+                csv_source,
+                replace=replace,
+                merge=merge,
+                return_report=return_report,
+                allow_file_path=allow_file_path,
+            )
+
+    def _import_csv_locked(
+        self,
+        csv_source,
+        replace: bool = False,
+        merge: bool = False,
+        return_report: bool = False,
+        allow_file_path: bool = False,
+    ):
+        if isinstance(csv_source, os.PathLike):
+            src = csv_source
+        elif isinstance(csv_source, str):
+            if allow_file_path and ("\n" not in csv_source and "\r" not in csv_source):
+                src = csv_source
+            else:
+                src = io.StringIO(csv_source)
         else:
             src = csv_source
 
@@ -704,7 +727,6 @@ class PortfolioLedger:
 
         should_replace = replace and not merge
         keep_ids = should_replace and ("tx_id" in col_map)
-        next_id = 1 if should_replace else self._next_tx_id()
 
         total_rows = 0
         candidates = []
@@ -749,8 +771,11 @@ class PortfolioLedger:
                     missing_fields.append(f"{label_map['tx_type']} ('{str(raw_tx_type).strip()}')")
 
             # 3. Validate Ticker / Symbol
-            if tx_type_norm not in CASH_TX_TYPES and (not symbol_str or symbol_str == CASH_TICKER):
-                missing_fields.append(label_map["ticker"])
+            if tx_type_norm not in CASH_TX_TYPES:
+                if not symbol_str or symbol_str == CASH_TICKER:
+                    missing_fields.append(label_map["ticker"])
+                elif not is_valid_ticker(symbol_str):
+                    missing_fields.append(f"{label_map['ticker']} ('{symbol_str}')")
 
             # 4. Validate Quantity
             qty_val = float("nan")
@@ -787,6 +812,15 @@ class PortfolioLedger:
                         else:
                             missing_fields.append(f"{label_map['price']} ({str(raw_price).strip()})")
 
+            # 6. Validate Fee (reject negative fees instead of clamping)
+            fee_val = 0.0
+            if not _is_blank_csv_val(raw_fee):
+                parsed_fee = _scalar_float(raw_fee, float("nan"))
+                if math.isnan(parsed_fee) or parsed_fee < 0.0:
+                    missing_fields.append(f"Fee ({str(raw_fee).strip()})")
+                else:
+                    fee_val = float(parsed_fee)
+
             if missing_fields:
                 is_watchlist_row = (
                     _is_blank_csv_val(raw_date)
@@ -807,7 +841,6 @@ class PortfolioLedger:
                 })
                 continue
 
-            fee_val = 0.0 if _is_blank_csv_val(raw_fee) else max(0.0, _scalar_float(raw_fee, 0.0))
             raw_ccy_upper = str(raw_ccy).strip().upper() if not _is_blank_csv_val(raw_ccy) else ""
             if raw_ccy_upper in ("ILA", "AGOROT", "AG"):
                 ccy_val = "ILS"
@@ -815,13 +848,11 @@ class PortfolioLedger:
             elif _is_blank_csv_val(raw_ccy):
                 ccy_val = "ILS" if symbol_str.endswith(".TA") else "USD"
             else:
-                ccy_val = str(raw_ccy).strip().upper()
+                ccy_val = raw_ccy_upper
                 if ccy_val not in CURRENCIES:
                     ccy_val = "ILS" if symbol_str.endswith(".TA") else "USD"
             if symbol_str.endswith(".TA"):
                 ccy_val = "ILS"
-                if float(price_val) > 200.0:
-                    price_val = float(price_val) / 100.0
 
             notes_val = "" if _is_blank_csv_val(raw_notes) else str(raw_notes).strip()
 
@@ -837,34 +868,33 @@ class PortfolioLedger:
                 "notes": notes_val,
                 "raw_tx_id": raw_tx_id,
                 "is_zero_price_buy": is_zero_price_buy,
+                "is_split_sublot": False,
                 "zero_price_missing_fields": zero_price_missing_fields,
                 "zero_price_reason": zero_price_reason,
             })
 
-        # Sort chronologically with same-day BUY before SELL priority
-        candidates.sort(key=lambda c: (c["date"], TX_TYPE_PRIORITY.get(c["tx_type"], 9), c["line"]))
-
         base = self._empty_frame() if should_replace else self._tx.copy()
 
-        # Combine existing base rows + sorted candidate rows for chronological corporate-action & FIFO passes
+        # Combine existing base rows + candidate rows under canonical chronological ordering
         combined_events = []
         if not base.empty:
             for b_row in base.to_dict(orient="records"):
                 combined_events.append({
                     "is_existing": True,
-                    "order_key": (str(b_row["date"]), TX_TYPE_PRIORITY.get(str(b_row["tx_type"]), 9), 0, int(b_row["tx_id"])),
                     "item": b_row,
                 })
         for cand in candidates:
             combined_events.append({
                 "is_existing": False,
-                "order_key": (cand["date"], TX_TYPE_PRIORITY.get(cand["tx_type"], 9), 1, cand["line"]),
                 "item": cand,
             })
-        combined_events.sort(key=lambda ev: ev["order_key"])
+        combined_events = _canonical_sort_events(combined_events)
 
-        # Pass A: Zero-Price Split Row Folding (e.g. Yahoo Finance `XLK` BUY 12 @ 0.0 on split date)
-        open_lots_pass_a = {}  # ticker -> list of {"item": dict, "qty_open": float}
+        # Pass A: Zero-Price Split Row Folding (e.g. Yahoo Finance `XLK` BUY 12 @ 0.0 on split date).
+        # Partially consumed lots are split into (consumed sub-lot at original price/prorated fee)
+        # followed immediately by (open sub-lot scaled by split_ratio with strictly higher tx_id),
+        # so pre-split realized sales and fees are never retroactively mutated.
+        open_lots_pass_a = {}  # ticker -> list of {"event": dict, "item": dict, "qty_open": float}
         post_fold_events = []
         folded_split_count = 0
 
@@ -883,17 +913,45 @@ class PortfolioLedger:
                         lot_item = l_entry["item"]
                         orig_lot_q = float(lot_item["quantity"])
                         open_lot_q = float(l_entry["qty_open"])
+                        orig_price = float(lot_item["price"])
+                        orig_fee = float(lot_item["fee"])
                         if abs(open_lot_q - orig_lot_q) <= QTY_EPSILON:
                             lot_item["quantity"] = orig_lot_q * split_ratio
-                            lot_item["price"] = float(lot_item["price"]) / split_ratio
+                            lot_item["price"] = orig_price / split_ratio
                             l_entry["qty_open"] = open_lot_q * split_ratio
                         else:
-                            # Only scale the unconsumed open portion if partially sold earlier
                             sold_q = max(0.0, orig_lot_q - open_lot_q)
-                            new_total_q = sold_q + (open_lot_q * split_ratio)
-                            if new_total_q > 0.0:
-                                lot_item["price"] = (orig_lot_q * float(lot_item["price"])) / new_total_q
-                                lot_item["quantity"] = new_total_q
+                            consumed_fee = orig_fee * (sold_q / orig_lot_q) if orig_lot_q > 0.0 else 0.0
+                            open_fee = orig_fee - consumed_fee
+
+                            # Preserve consumed sub-lot basis/fee untouched in place
+                            lot_item["quantity"] = sold_q
+                            lot_item["price"] = orig_price
+                            lot_item["fee"] = consumed_fee
+
+                            # Create post-split open sub-lot inserted immediately after consumed sub-lot
+                            open_sub_item = dict(lot_item)
+                            open_sub_item["quantity"] = open_lot_q * split_ratio
+                            open_sub_item["price"] = orig_price / split_ratio
+                            open_sub_item["fee"] = open_fee
+                            open_sub_item["raw_tx_id"] = ""
+                            open_sub_item["is_zero_price_buy"] = False
+                            open_sub_item["is_split_sublot"] = True
+                            open_sub_item["line"] = int(it.get("line", lot_item.get("line", 0)))
+                            open_sub_ev = {"is_existing": False, "item": open_sub_item}
+
+                            insert_idx = None
+                            for pos_idx, p_ev in enumerate(post_fold_events):
+                                if p_ev is l_entry["event"]:
+                                    insert_idx = pos_idx + 1
+                                    break
+                            if insert_idx is not None:
+                                post_fold_events.insert(insert_idx, open_sub_ev)
+                            else:
+                                post_fold_events.append(open_sub_ev)
+
+                            l_entry["event"] = open_sub_ev
+                            l_entry["item"] = open_sub_item
                             l_entry["qty_open"] = open_lot_q * split_ratio
                     folded_split_count += 1
                     continue
@@ -907,7 +965,7 @@ class PortfolioLedger:
                     continue
 
             if tt == "BUY":
-                open_lots_pass_a.setdefault(t, []).append({"item": it, "qty_open": q})
+                open_lots_pass_a.setdefault(t, []).append({"event": ev, "item": it, "qty_open": q})
             elif tt == "SELL":
                 lots_for_t = open_lots_pass_a.get(t, [])
                 rem = q
@@ -920,47 +978,8 @@ class PortfolioLedger:
                         lots_for_t.pop(0)
             post_fold_events.append(ev)
 
-        # Pass B: Automatic Pre-Split Transaction Basis Alignment (e.g. closed pre-split NVDA / TQQQ / NVDL lots)
-        # Skip automatic market-price lookup only on internal tx_id round-trips when no custom price_provider is set
-        if not keep_ids or self.price_provider is not None:
-            sec_items = [
-                ev["item"] for ev in post_fold_events
-                if str(ev["item"].get("tx_type")) in ("BUY", "SELL")
-                and str(ev["item"].get("ticker", "")) not in ("", CASH_TICKER)
-            ]
-            if sec_items:
-                sec_tickers = sorted({str(it["ticker"]) for it in sec_items})
-                min_dt = min(str(it["date"]) for it in sec_items)
-                max_dt = max(str(it["date"]) for it in sec_items)
-                px_df = pd.DataFrame()
-                try:
-                    if self.price_provider is not None:
-                        px_df, _ = self.price_provider(sec_tickers, min_dt, max_dt)
-                    else:
-                        from price_resolver import resolve_prices
-                        has_ta = any(str(t).endswith(".TA") for t in sec_tickers)
-                        px_df, _ = resolve_prices(
-                            sec_tickers, min_dt, max_dt,
-                            allow_partial=True,
-                            local_only=not has_ta,
-                        )
-                except Exception:
-                    px_df = pd.DataFrame()
-                if px_df is not None and not px_df.empty:
-                    # TASE (.TA) Agorot-to-ILS validation against resolved ILS market prices
-                    for it in sec_items:
-                        t_sym = str(it.get("ticker", ""))
-                        if t_sym.endswith(".TA") and t_sym in px_df.columns:
-                            p_tx = float(it.get("price", 0.0))
-                            p_mkt = _lookup_market_price_on_date(px_df, t_sym, str(it["date"]))
-                            if p_mkt > 0.0 and 35.0 <= (p_tx / p_mkt) <= 300.0:
-                                it["price"] = p_tx / 100.0
-
-                    align_pre_split_transactions(sec_items, px_df)
-                    del px_df
-                _release_arrow_memory()
-
-        # Pass C: Pre-validate FIFO open lot quantities across base + candidates so >0.01 oversells are skipped gracefully
+        # Pass C: Pre-validate FIFO open lot quantities across base + candidates (dust tolerance = 1e-6).
+        # Heuristic Pass B price-ratio guessing is intentionally disabled (Wave 4B [P3-P0-4]).
         open_shares = {}
         accepted_candidates = []
         updated_existing = []
@@ -993,78 +1012,103 @@ class PortfolioLedger:
                 else:
                     if not ev["is_existing"]:
                         skipped_rows.append({
-                            "line": int(it["line"]),
+                            "line": int(it.get("line", 0)),
                             "symbol": t,
                             "missing_fields": ["Insufficient Open Shares"],
                             "reason": f"Oversell: attempted to sell {q:g} shares on {it['date']} but only {held:g} available",
                         })
                     else:
-                        open_shares[t] = 0.0
-                        updated_existing.append(it)
+                        warn_msg = (
+                            f"Existing tx_id {it.get('tx_id')} ({t} SELL {q:g} on {it['date']}) "
+                            f"exceeds available {held:g} shares; skipped to prevent batch rollback."
+                        )
+                        warnings.warn(warn_msg)
+                        skipped_rows.append({
+                            "line": 0,
+                            "symbol": t,
+                            "missing_fields": ["Insufficient Open Shares"],
+                            "reason": warn_msg,
+                        })
             else:
                 if ev["is_existing"]:
                     updated_existing.append(it)
                 else:
                     accepted_candidates.append(it)
 
-        if not base.empty and updated_existing:
-            base = pd.DataFrame(updated_existing, columns=LEDGER_COLUMNS)
+        base = pd.DataFrame(updated_existing, columns=LEDGER_COLUMNS) if updated_existing else self._empty_frame()
 
+        # Assign strictly unique tx_ids so split sub-lots always preserve consumed.tx_id < open.tx_id
+        used_ids = set(int(r["tx_id"]) for r in updated_existing)
+        if keep_ids:
+            for c in accepted_candidates:
+                if not _is_blank_csv_val(c.get("raw_tx_id", "")):
+                    rid = int(float(c["raw_tx_id"]))
+                    if rid in used_ids:
+                        raise ValueError("CSV contains duplicate tx_id values.")
+                    used_ids.add(rid)
+
+        next_fresh_id = (max(used_ids) + 1) if used_ids else 1
         rows = []
-        for i, c in enumerate(accepted_candidates):
-            if keep_ids and not _is_blank_csv_val(c["raw_tx_id"]):
+        imported_user_rows = 0
+        for c in accepted_candidates:
+            if keep_ids and not _is_blank_csv_val(c.get("raw_tx_id", "")):
                 tx_id = int(float(c["raw_tx_id"]))
             else:
-                tx_id = next_id + i
+                tx_id = next_fresh_id
+                used_ids.add(tx_id)
+                next_fresh_id += 1
             rows.append(asdict(Transaction.build(
                 tx_id, c["date"], c["ticker"], c["tx_type"], c["quantity"],
                 c["price"], c["fee"], c["currency"], c["notes"]
             )))
+            if not c.get("is_split_sublot", False):
+                imported_user_rows += 1
 
         new_df = pd.DataFrame(rows, columns=LEDGER_COLUMNS) if rows else self._empty_frame()
-        if keep_ids and not new_df.empty and new_df["tx_id"].duplicated().any():
-            raise ValueError("CSV contains duplicate tx_id values.")
-        if should_replace or not new_df.empty:
+        if should_replace or not new_df.empty or folded_split_count > 0:
             self._commit(pd.concat([base, new_df], ignore_index=True))
 
         skipped_rows.sort(key=lambda x: x["line"])
         if return_report:
             return {
                 "status": "success" if len(skipped_rows) == 0 else "partial",
-                "imported_count": len(rows),
+                "imported_count": imported_user_rows,
                 "total_rows": total_rows,
                 "skipped_count": len(skipped_rows),
                 "skipped_rows": skipped_rows,
             }
-        return len(rows)
+        return imported_user_rows
 
     def export_csv(self, csv_path: str = None) -> str:
         """
-        Deterministic CSV export: fixed column order, sorted by (date, tx_id), '\\n' line endings.
+        Deterministic CSV export: fixed column order, sorted canonically, '\\n' line endings.
         If csv_path is provided, writes to disk; otherwise returns CSV string.
         """
-        if csv_path:
-            self._tx.to_csv(csv_path, index=False, columns=LEDGER_COLUMNS, lineterminator="\n", float_format="%.10g")
-            return ""
-        return self._tx.to_csv(index=False, columns=LEDGER_COLUMNS, lineterminator="\n", float_format="%.10g")
+        with self._lock:
+            if csv_path:
+                self._tx.to_csv(csv_path, index=False, columns=LEDGER_COLUMNS, lineterminator="\n", float_format="%.10g")
+                return ""
+            return self._tx.to_csv(index=False, columns=LEDGER_COLUMNS, lineterminator="\n", float_format="%.10g")
 
     def transactions(self) -> pd.DataFrame:
-        return self._tx.copy()
+        with self._lock:
+            return self._tx.copy()
 
     # ── Macro Lookup ─────────────────────────────────────────────────────────
 
     def _ensure_macro(self, extra_date=None) -> None:
-        dates = list(self._tx["date"]) + ([extra_date] if extra_date is not None else [])
-        if not dates:
-            return
-        start = pd.Timestamp(min(dates)).normalize()
-        end = pd.Timestamp(max(dates)).normalize()
-        if self._macro is not None and self._macro.index.min() <= start and self._macro.index.max() >= end:
-            return
-        macro = self.macro_provider(start, end)
-        if macro is None or macro.empty or not {"USD_ILS", "IL_CPI"}.issubset(macro.columns):
-            raise RuntimeError("macro_provider returned no USD_ILS / IL_CPI data.")
-        self._macro = macro[["USD_ILS", "IL_CPI"]].astype("float64").sort_index()
+        with self._lock:
+            dates = list(self._tx["date"]) + ([extra_date] if extra_date is not None else [])
+            if not dates:
+                return
+            start = pd.Timestamp(min(dates)).normalize()
+            end = pd.Timestamp(max(dates)).normalize()
+            if self._macro is not None and self._macro.index.min() <= start and self._macro.index.max() >= end:
+                return
+            macro = self.macro_provider(start, end)
+            if macro is None or macro.empty or not {"USD_ILS", "IL_CPI"}.issubset(macro.columns):
+                raise RuntimeError("macro_provider returned no USD_ILS / IL_CPI data.")
+            self._macro = macro[["USD_ILS", "IL_CPI"]].astype("float64").sort_index()
 
     def _macro_on(self, date) -> tuple:
         ts = pd.Timestamp(date).normalize()
@@ -1079,40 +1123,75 @@ class PortfolioLedger:
     # ── FIFO Replay ──────────────────────────────────────────────────────────
 
     def rebuild(self) -> LedgerState:
-        """Replay all transactions chronologically (date, tx_id) and rebuild FIFO lots, realized PnL, cash."""
-        self._state = self._replay(self._tx)
-        return self._state
+        """Replay all transactions canonically and rebuild FIFO lots, realized PnL, cash, and historical-FX buckets."""
+        with self._lock:
+            self._state = self._replay(self._tx)
+            return self._state
 
     def _state_as_of(self, as_of_ts: pd.Timestamp) -> LedgerState:
         """Ledger state including only transactions dated <= as_of (full cached state if nothing is excluded)."""
-        as_of_str = pd.Timestamp(as_of_ts).strftime("%Y-%m-%d")
-        if self._tx.empty or self._tx["date"].max() <= as_of_str:
-            return self._get_state()
-        return self._replay(self._tx[self._tx["date"] <= as_of_str])
+        with self._lock:
+            as_of_str = pd.Timestamp(as_of_ts).strftime("%Y-%m-%d")
+            if self._tx.empty or self._tx["date"].max() <= as_of_str:
+                return self._get_state()
+            return self._replay(self._tx[self._tx["date"] <= as_of_str])
 
     def _replay(self, tx_frame: pd.DataFrame) -> LedgerState:
-        """FIFO replay of `tx_frame` (already sorted by date, tx_id). Does not mutate cached state."""
+        """FIFO replay of `tx_frame` sorted canonically. Does not mutate cached state."""
         state = LedgerState()
         self._ensure_macro()
+        if tx_frame is None or tx_frame.empty:
+            return state
 
-        for r in tx_frame.itertuples(index=False):
+        ordered_tx = sort_transactions_chronologically(tx_frame, tie_breaker="tx_id")
+
+        def _record_invested(cur: str, amt: float, fx_val: float) -> None:
+            if amt <= 0.0:
+                return
+            state.total_invested_capital[cur] += amt
+            if cur == "USD":
+                state.total_invested_capital_usd += amt
+                state.total_invested_capital_ils += amt * fx_val
+            else:
+                state.total_invested_capital_ils += amt
+                state.total_invested_capital_usd += amt / fx_val
+
+        def _record_withdrawn(cur: str, amt: float, fx_val: float) -> None:
+            if amt <= 0.0:
+                return
+            state.withdrawn_capital[cur] += amt
+            if cur == "USD":
+                state.withdrawn_capital_usd += amt
+                state.withdrawn_capital_ils += amt * fx_val
+            else:
+                state.withdrawn_capital_ils += amt
+                state.withdrawn_capital_usd += amt / fx_val
+
+        for r in ordered_tx.itertuples(index=False):
             fx, cpi = self._macro_on(r.date)
             q, p, fee, cur = float(r.quantity), float(r.price), float(r.fee), r.currency
 
             if r.tx_type == "CASH_DEPOSIT":
                 net_dep = max(0.0, q - fee)
                 state.available_cash[cur] += net_dep
-                state.total_invested_capital[cur] += net_dep
+                _record_invested(cur, q, fx)
             elif r.tx_type == "CASH_WITHDRAWAL":
-                amt = q + fee
-                sweep_available_cash(state.available_cash, cur, amt, fx)
-                state.withdrawn_capital[cur] += amt
+                debit = q + fee
+                shortfall = sweep_available_cash(state.available_cash, cur, debit, fx)
+                swept = max(0.0, debit - shortfall)
+                actual_wdr = max(0.0, swept - fee)
+                if shortfall > 1e-6:
+                    state.warnings.append(
+                        f"{r.date} tx {r.tx_id}: CASH_WITHDRAWAL {q:g} {cur} (fee {fee:g}) exceeded available cash "
+                        f"by {shortfall:.2f} {cur}; capped withdrawn_capital to {actual_wdr:.2f} {cur}."
+                    )
+                _record_withdrawn(cur, actual_wdr, fx)
             elif r.tx_type == "BUY":
                 state.open_lots.setdefault(r.ticker, deque()).append(
                     TaxLot(int(r.tx_id), r.ticker, cur, r.date, q, q, p, fee, fx, cpi))
                 cost = q * p + fee
                 shortfall = sweep_available_cash(state.available_cash, cur, cost, fx)
-                state.total_invested_capital[cur] += shortfall
+                _record_invested(cur, shortfall, fx)
             elif r.tx_type == "SELL":
                 actual_sell_qty = self._consume_fifo(state, r, fx, cpi)
                 net_proceeds = max(0.0, actual_sell_qty * p - fee)
@@ -1121,11 +1200,13 @@ class PortfolioLedger:
                 gross_native = q * p
                 gross_ils = gross_native * (fx if cur == "USD" else 1.0)
                 withholding_native = DIVIDEND_WITHHOLDING_RATE * gross_native
+                withholding_ils = DIVIDEND_WITHHOLDING_RATE * gross_ils
                 net_native = gross_native - withholding_native - fee
+                state.cumulative_dividend_withholding_ils += withholding_ils
                 state.dividends.append({
                     "tx_id": int(r.tx_id), "date": r.date, "tax_year": int(r.date[:4]), "ticker": r.ticker,
                     "currency": cur, "fx": fx, "gross_native": gross_native, "gross_ils": gross_ils,
-                    "withholding_ils": DIVIDEND_WITHHOLDING_RATE * gross_ils,
+                    "withholding_native": withholding_native, "withholding_ils": withholding_ils,
                     "fee_native": fee, "net_native": net_native,
                 })
                 state.available_cash[cur] += max(0.0, net_native)
@@ -1173,81 +1254,93 @@ class PortfolioLedger:
         return sell_qty
 
     def _get_state(self) -> LedgerState:
-        return self._state if self._state is not None else self.rebuild()
+        with self._lock:
+            return self._state if self._state is not None else self.rebuild()
 
     # ── Reports ──────────────────────────────────────────────────────────────
 
     def realized_lots(self) -> pd.DataFrame:
-        return _clean_frame(pd.DataFrame(self._get_state().realized))
+        with self._lock:
+            return _clean_frame(pd.DataFrame(self._get_state().realized))
 
     def dividends(self) -> pd.DataFrame:
-        return _clean_frame(pd.DataFrame(self._get_state().dividends))
+        with self._lock:
+            return _clean_frame(pd.DataFrame(self._get_state().dividends))
 
     def cash_balances(self, state: LedgerState = None) -> dict:
-        state = state if state is not None else self._get_state()
-        return {c: max(0.0, _scalar_float(v)) for c, v in state.available_cash.items()}
+        with self._lock:
+            state = state if state is not None else self._get_state()
+            return {c: max(0.0, _scalar_float(v)) for c, v in state.available_cash.items()}
 
     def capital_buckets(self, state: LedgerState = None) -> dict:
-        state = state if state is not None else self._get_state()
-        return {
-            "available_cash": {c: max(0.0, _scalar_float(v)) for c, v in state.available_cash.items()},
-            "total_invested_capital": {c: max(0.0, _scalar_float(v)) for c, v in state.total_invested_capital.items()},
-            "withdrawn_capital": {c: max(0.0, _scalar_float(v)) for c, v in state.withdrawn_capital.items()},
-        }
+        with self._lock:
+            state = state if state is not None else self._get_state()
+            return {
+                "available_cash": {c: max(0.0, _scalar_float(v)) for c, v in state.available_cash.items()},
+                "total_invested_capital": {c: max(0.0, _scalar_float(v)) for c, v in state.total_invested_capital.items()},
+                "withdrawn_capital": {c: max(0.0, _scalar_float(v)) for c, v in state.withdrawn_capital.items()},
+            }
 
     def tax_summary(self, year: int = None, state: LedgerState = None) -> pd.DataFrame:
         """
         Per-tax-year Israeli capital gains summary (ILS). Current-year losses offset gains first,
         then carried-forward losses (if enabled). Optionally leftover current-year losses offset dividends.
-        `state` defaults to the full-ledger state (used internally for as-of snapshots).
+        Quiet years with zero events still emit a row when an active `loss_carry_in_ils > 0` carries through.
         """
-        state = state if state is not None else self._get_state()
-        realized = pd.DataFrame(state.realized)
-        divs = pd.DataFrame(state.dividends)
-        years = sorted((set(realized["tax_year"]) if not realized.empty else set())
-                       | (set(divs["tax_year"]) if not divs.empty else set()))
+        with self._lock:
+            state = state if state is not None else self._get_state()
+            realized = pd.DataFrame(state.realized)
+            divs = pd.DataFrame(state.dividends)
+            event_years = set(realized["tax_year"]) if not realized.empty else set()
+            event_years |= set(divs["tax_year"]) if not divs.empty else set()
+            req_year = int(year) if year is not None else None
+            sim_years = sorted(event_years | ({req_year} if req_year is not None else set()))
 
-        rows, carry = [], 0.0
-        for y in years:
-            ry = realized[realized["tax_year"] == y] if not realized.empty else realized
-            dy = divs[divs["tax_year"] == y] if not divs.empty else divs
-            gains = _scalar_float(ry["real_gain_ils"].sum()) if not ry.empty else 0.0
-            losses = -_scalar_float(ry["real_loss_ils"].sum()) if not ry.empty else 0.0
-            exempt = _scalar_float(ry["inflationary_gain_ils"].sum()) if not ry.empty else 0.0
-            div_gross = _scalar_float(dy["gross_ils"].sum()) if not dy.empty else 0.0
-            div_withheld = _scalar_float(dy["withholding_ils"].sum()) if not dy.empty else 0.0
+            rows, carry = [], 0.0
+            for y in sim_years:
+                ry = realized[realized["tax_year"] == y] if not realized.empty else realized
+                dy = divs[divs["tax_year"] == y] if not divs.empty else divs
+                gains = _scalar_float(ry["real_gain_ils"].sum()) if not ry.empty else 0.0
+                losses = -_scalar_float(ry["real_loss_ils"].sum()) if not ry.empty else 0.0
+                exempt = _scalar_float(ry["inflationary_gain_ils"].sum()) if not ry.empty else 0.0
+                div_gross = _scalar_float(dy["gross_ils"].sum()) if not dy.empty else 0.0
+                div_withheld = _scalar_float(dy["withholding_ils"].sum()) if not dy.empty else 0.0
 
-            carry_in = carry if self.carry_forward_losses else 0.0
-            shield_current = min(gains, losses)
-            shield_carry = min(gains - shield_current, carry_in)
-            taxable = gains - shield_current - shield_carry
-            leftover_current = losses - shield_current
+                carry_in = carry if self.carry_forward_losses else 0.0
+                shield_current = min(gains, losses)
+                shield_carry = min(gains - shield_current, carry_in)
+                taxable = gains - shield_current - shield_carry
+                leftover_current = losses - shield_current
 
-            div_offset = min(leftover_current, div_gross) if self.offset_dividends else 0.0
-            leftover_current -= div_offset
-            carry = (carry_in - shield_carry + leftover_current) if self.carry_forward_losses else 0.0
+                div_offset = min(leftover_current, div_gross) if self.offset_dividends else 0.0
+                leftover_current -= div_offset
+                carry = (carry_in - shield_carry + leftover_current) if self.carry_forward_losses else 0.0
 
-            rows.append({
-                "tax_year": int(y),
-                "real_gains_ils": gains,
-                "real_losses_ils": losses,
-                "inflationary_exempt_ils": exempt,
-                "loss_carry_in_ils": carry_in,
-                "shield_used_current_year_ils": shield_current,
-                "shield_used_carry_forward_ils": shield_carry,
-                "taxable_real_gain_ils": taxable,
-                "capital_gains_tax_ils": CAPITAL_GAINS_TAX_RATE * taxable,
-                "dividend_gross_ils": div_gross,
-                "dividend_withholding_ils": div_withheld,
-                "dividend_loss_offset_ils": div_offset,
-                "dividend_tax_refund_ils": DIVIDEND_WITHHOLDING_RATE * div_offset,
-                "loss_carry_out_ils": carry,
-            })
+                if y not in event_years and carry_in <= QTY_EPSILON:
+                    continue
 
-        out = _clean_frame(pd.DataFrame(rows))
-        if year is not None and not out.empty:
-            out = out[out["tax_year"] == int(year)].reset_index(drop=True)
-        return out
+                rows.append({
+                    "tax_year": int(y),
+                    "real_gains_ils": gains,
+                    "real_losses_ils": losses,
+                    "inflationary_exempt_ils": exempt,
+                    "loss_carry_in_ils": carry_in,
+                    "shield_used_current_year_ils": shield_current,
+                    "shield_used_carry_forward_ils": shield_carry,
+                    "taxable_real_gain_ils": taxable,
+                    "capital_gains_tax_ils": CAPITAL_GAINS_TAX_RATE * taxable,
+                    "dividend_gross_ils": div_gross,
+                    "dividend_withholding_ils": div_withheld,
+                    "dividend_loss_offset_ils": div_offset,
+                    "dividend_tax_refund_ils": DIVIDEND_WITHHOLDING_RATE * div_offset,
+                    "unused_current_year_loss_ils": leftover_current,
+                    "loss_carry_out_ils": carry,
+                })
+
+            out = _clean_frame(pd.DataFrame(rows))
+            if req_year is not None and not out.empty:
+                out = out[out["tax_year"] == req_year].reset_index(drop=True)
+            return out
 
     def snapshot(self, as_of=None, market_prices: dict = None, price_provider=None) -> dict:
         """
@@ -1257,121 +1350,214 @@ class PortfolioLedger:
         `price_provider(tickers, start, end)` (default: price_resolver.resolve_prices, last row).
         Returns dict with 'positions' (DataFrame), 'lots' (DataFrame), 'tlh_candidates' (DataFrame), 'totals' (dict).
         """
-        as_of_ts = pd.Timestamp(as_of).normalize() if as_of is not None else pd.Timestamp.now().normalize()
-        cache_key = (len(self._tx), as_of_ts.strftime("%Y-%m-%d"))
-        if market_prices is None and cache_key in self._snapshot_cache:
-            return self._snapshot_cache[cache_key]
-        state = self._state_as_of(as_of_ts)
-        self._ensure_macro(extra_date=as_of_ts.strftime("%Y-%m-%d"))
-        fx_now, cpi_now = self._macro_on(as_of_ts)
+        with self._lock:
+            today_ts = pd.Timestamp.now().normalize()
+            as_of_ts = pd.Timestamp(as_of).normalize() if as_of is not None else today_ts
+            can_cache = (market_prices is None and price_provider is None and self.price_provider is None)
+            day_bucket = today_ts.strftime("%Y-%m-%d") if as_of_ts >= (today_ts - pd.Timedelta(days=7)) else "hist"
+            cache_key = (
+                self._mutation_version,
+                len(self._tx),
+                as_of_ts.strftime("%Y-%m-%d"),
+                day_bucket,
+                id(self.macro_provider),
+            )
+            now = time.time()
+            if can_cache:
+                cached = self._snapshot_cache.get(cache_key)
+                if cached is not None and (now - cached[1]) < SNAPSHOT_CACHE_TTL_SECONDS:
+                    self._snapshot_cache.move_to_end(cache_key)
+                    return cached[0]
 
-        tickers = sorted(state.open_lots.keys())
-        prices = {t: _scalar_float((market_prices or {}).get(t), float("nan")) for t in tickers}
-        need = [t for t in tickers if not prices[t] > 0.0]
-        if need:
-            if price_provider is None:
-                from price_resolver import resolve_prices
-                px_df, _ = resolve_prices(need, as_of_ts - pd.Timedelta(days=10), as_of_ts, allow_partial=True)
+            state = self._state_as_of(as_of_ts)
+            as_of_str = as_of_ts.strftime("%Y-%m-%d")
+            self._ensure_macro(extra_date=as_of_str)
+            fx_now, cpi_now = self._macro_on(as_of_ts)
+
+            tickers = sorted(state.open_lots.keys())
+            prices = {t: _scalar_float((market_prices or {}).get(t), float("nan")) for t in tickers}
+            need = [t for t in tickers if not prices[t] > 0.0]
+            if need:
+                eff_provider = price_provider if price_provider is not None else self.price_provider
+                if eff_provider is None:
+                    from price_resolver import resolve_prices
+                    px_df, _ = resolve_prices(need, as_of_ts - pd.Timedelta(days=10), as_of_ts, allow_partial=True)
+                else:
+                    px_df, _ = eff_provider(need, as_of_ts - pd.Timedelta(days=10), as_of_ts)
+                for t in need:
+                    prices[t] = _scalar_float(px_df[t].iloc[-1]) if (px_df is not None and t in px_df.columns and not px_df.empty) else 0.0
+                    if not prices[t] > 0.0:
+                        prices[t] = fallback_execution_price(
+                            self._tx, t, as_of_str, open_lots=state.open_lots.get(t)
+                        )
+                bad = [t for t in need if not prices[t] > 0.0]
+                if bad:
+                    raise RuntimeError(f"No market price available for {bad} as of {as_of_ts.date()}.")
+
+            lot_rows = []
+            for t in tickers:
+                for lot in state.open_lots[t]:
+                    m = compute_israeli_lot_tax(lot.qty_open, lot.price, lot.fee_per_share * lot.qty_open, prices[t], 0.0,
+                                                lot.currency, lot.fx_buy, fx_now, lot.cpi_buy, cpi_now)
+                    cost_native = lot.qty_open * lot.price + lot.fee_per_share * lot.qty_open
+                    cost_usd = cost_native if lot.currency == "USD" else cost_native / lot.fx_buy
+                    lot_rows.append({
+                        "ticker": t, "lot_id": lot.lot_id, "currency": lot.currency, "buy_date": lot.buy_date,
+                        "quantity": lot.qty_open, "buy_price": lot.price, "market_price": prices[t],
+                        "fx_buy": lot.fx_buy, "fx_now": fx_now, "cpi_buy": lot.cpi_buy, "cpi_now": cpi_now,
+                        "cost_native": cost_native, "cost_usd": cost_usd,
+                        "market_value_native": lot.qty_open * prices[t], **m,
+                    })
+            lots_df = _clean_frame(pd.DataFrame(lot_rows))
+
+            ytd = self.tax_summary(as_of_ts.year, state=state)
+            ytd_taxable = _scalar_float(ytd["taxable_real_gain_ils"].iloc[0]) if not ytd.empty else 0.0
+            if not ytd.empty:
+                if self.carry_forward_losses:
+                    unused_shield = _scalar_float(ytd["loss_carry_out_ils"].iloc[0])
+                else:
+                    unused_shield = _scalar_float(ytd["unused_current_year_loss_ils"].iloc[0])
+            elif self.carry_forward_losses:
+                prior = self.tax_summary(state=state)
+                prior = prior[prior["tax_year"] < as_of_ts.year] if not prior.empty else prior
+                unused_shield = _scalar_float(prior["loss_carry_out_ils"].iloc[-1]) if not prior.empty else 0.0
             else:
-                px_df, _ = price_provider(need, as_of_ts - pd.Timedelta(days=10), as_of_ts)
-            for t in need:
-                prices[t] = _scalar_float(px_df[t].iloc[-1]) if t in px_df.columns else 0.0
-                if not prices[t] > 0.0 and state.open_lots.get(t):
-                    prices[t] = _scalar_float(state.open_lots[t][-1].price, 0.0)
-            bad = [t for t in need if not prices[t] > 0.0]
-            if bad:
-                raise RuntimeError(f"No market price available for {bad} as of {as_of_ts.date()}.")
+                unused_shield = 0.0
 
-        lot_rows = []
-        for t in tickers:
-            for lot in state.open_lots[t]:
-                m = compute_israeli_lot_tax(lot.qty_open, lot.price, lot.fee_per_share * lot.qty_open, prices[t], 0.0,
-                                            lot.currency, lot.fx_buy, fx_now, lot.cpi_buy, cpi_now)
-                cost_native = lot.qty_open * lot.price + lot.fee_per_share * lot.qty_open
-                cost_usd = cost_native if lot.currency == "USD" else cost_native / lot.fx_buy
-                lot_rows.append({
-                    "ticker": t, "lot_id": lot.lot_id, "currency": lot.currency, "buy_date": lot.buy_date,
-                    "quantity": lot.qty_open, "buy_price": lot.price, "market_price": prices[t],
-                    "fx_buy": lot.fx_buy, "fx_now": fx_now, "cpi_buy": lot.cpi_buy, "cpi_now": cpi_now,
-                    "cost_native": cost_native, "cost_usd": cost_usd,
-                    "market_value_native": lot.qty_open * prices[t], **m,
-                })
-        lots_df = _clean_frame(pd.DataFrame(lot_rows))
+            # Available cash at spot FX; invested/withdrawn capital at historical trade-date FX
+            avail_usd = state.available_cash["USD"] + (state.available_cash["ILS"] / fx_now)
+            avail_ils = (state.available_cash["USD"] * fx_now) + state.available_cash["ILS"]
+            inv_usd = state.total_invested_capital_usd
+            inv_ils = state.total_invested_capital_ils
+            wdr_usd = state.withdrawn_capital_usd
+            wdr_ils = state.withdrawn_capital_ils
+            cum_div_wh_ils = _scalar_float(state.cumulative_dividend_withholding_ils)
 
-        ytd = self.tax_summary(as_of_ts.year, state=state)
-        ytd_taxable = _scalar_float(ytd["taxable_real_gain_ils"].iloc[0]) if not ytd.empty else 0.0
-        if not ytd.empty:
-            unused_shield = _scalar_float(ytd["loss_carry_out_ils"].iloc[0])
-        else:
-            prior = self.tax_summary(state=state)
-            prior = prior[prior["tax_year"] < as_of_ts.year] if not prior.empty else prior
-            unused_shield = _scalar_float(prior["loss_carry_out_ils"].iloc[-1]) if not prior.empty else 0.0
+            if lots_df.empty:
+                empty_snap = {
+                    "as_of": as_of_str,
+                    "positions": pd.DataFrame(),
+                    "lots": lots_df,
+                    "tlh_candidates": pd.DataFrame(),
+                    "totals": {
+                        "fx_usd_ils": fx_now,
+                        "cpi": cpi_now,
+                        "cash": self.cash_balances(state),
+                        "unused_loss_shield_ils": unused_shield,
+                        "est_liquidation_tax_ils": 0.0,
+                        "cumulative_dividend_withholding_ils": cum_div_wh_ils,
+                        "available_cash_usd": _scalar_float(avail_usd),
+                        "available_cash_ils": _scalar_float(avail_ils),
+                        "invested_capital_usd": _scalar_float(inv_usd),
+                        "invested_capital_ils": _scalar_float(inv_ils),
+                        "withdrawn_capital_usd": _scalar_float(wdr_usd),
+                        "withdrawn_capital_ils": _scalar_float(wdr_ils),
+                        "market_value_ils": 0.0,
+                        "market_value_usd": 0.0,
+                        "cost_ils": 0.0,
+                        "cost_usd": 0.0,
+                    },
+                }
+                if can_cache:
+                    while len(self._snapshot_cache) >= SNAPSHOT_CACHE_MAX_SIZE:
+                        self._snapshot_cache.popitem(last=False)
+                    self._snapshot_cache[cache_key] = (empty_snap, now)
+                return empty_snap
 
-        avail_usd = state.available_cash["USD"] + (state.available_cash["ILS"] / fx_now)
-        avail_ils = (state.available_cash["USD"] * fx_now) + state.available_cash["ILS"]
-        inv_usd = state.total_invested_capital["USD"] + (state.total_invested_capital["ILS"] / fx_now)
-        inv_ils = (state.total_invested_capital["USD"] * fx_now) + state.total_invested_capital["ILS"]
-        wdr_usd = state.withdrawn_capital["USD"] + (state.withdrawn_capital["ILS"] / fx_now)
-        wdr_ils = (state.withdrawn_capital["USD"] * fx_now) + state.withdrawn_capital["ILS"]
+            lots_df["market_value_ils"] = lots_df["proceeds_ils"]
+            lots_df["market_value_usd"] = lots_df["market_value_ils"] / fx_now
 
-        if lots_df.empty:
-            return {"as_of": as_of_ts.strftime("%Y-%m-%d"), "positions": pd.DataFrame(), "lots": lots_df,
-                    "tlh_candidates": pd.DataFrame(), "totals": {"cash": self.cash_balances(state),
-                    "unused_loss_shield_ils": unused_shield, "est_liquidation_tax_ils": 0.0,
-                    "available_cash_usd": _scalar_float(avail_usd), "available_cash_ils": _scalar_float(avail_ils),
-                    "invested_capital_usd": _scalar_float(inv_usd), "invested_capital_ils": _scalar_float(inv_ils),
-                    "withdrawn_capital_usd": _scalar_float(wdr_usd), "withdrawn_capital_ils": _scalar_float(wdr_ils),
-                    "market_value_ils": 0.0, "market_value_usd": 0.0, "cost_ils": 0.0}}
+            pos = lots_df.groupby(["ticker", "currency"], as_index=False).agg(
+                quantity=("quantity", "sum"), cost_native=("cost_native", "sum"), cost_usd=("cost_usd", "sum"),
+                cost_ils=("original_cost_ils", "sum"), market_price=("market_price", "last"),
+                market_value_native=("market_value_native", "sum"), market_value_ils=("market_value_ils", "sum"),
+                market_value_usd=("market_value_usd", "sum"), unrealized_nominal_ils=("nominal_gain_ils", "sum"),
+                unrealized_real_gain_ils=("real_gain_ils", "sum"), unrealized_real_loss_ils=("real_loss_ils", "sum"),
+                unrealized_inflationary_ils=("inflationary_gain_ils", "sum"))
+            pos["est_tax_ils"] = CAPITAL_GAINS_TAX_RATE * np.maximum(
+                0.0, pos["unrealized_real_gain_ils"] + pos["unrealized_real_loss_ils"]
+            )
+            pos["avg_cost_native"] = pos["cost_native"] / pos["quantity"]
+            pos["avg_cost_usd"] = pos["cost_usd"] / pos["quantity"]
+            pos["avg_cost_ils"] = pos["cost_ils"] / pos["quantity"]
+            pos["unrealized_net_after_tax_ils"] = pos["unrealized_nominal_ils"] - pos["est_tax_ils"]
+            pos = _clean_frame(pos)
 
-        lots_df["market_value_ils"] = lots_df["proceeds_ils"]
-        lots_df["market_value_usd"] = lots_df["market_value_ils"] / fx_now
+            u_gains = _scalar_float(lots_df["real_gain_ils"].sum())
+            u_losses = -_scalar_float(lots_df["real_loss_ils"].sum())
+            liq_taxable = max(0.0, u_gains - u_losses - unused_shield)
+            liq_tax = CAPITAL_GAINS_TAX_RATE * liq_taxable
+            nominal = _scalar_float(lots_df["nominal_gain_ils"].sum())
 
-        pos = lots_df.groupby(["ticker", "currency"], as_index=False).agg(
-            quantity=("quantity", "sum"), cost_native=("cost_native", "sum"), cost_usd=("cost_usd", "sum"),
-            cost_ils=("original_cost_ils", "sum"), market_price=("market_price", "last"),
-            market_value_native=("market_value_native", "sum"), market_value_ils=("market_value_ils", "sum"),
-            market_value_usd=("market_value_usd", "sum"), unrealized_nominal_ils=("nominal_gain_ils", "sum"),
-            unrealized_real_gain_ils=("real_gain_ils", "sum"), unrealized_real_loss_ils=("real_loss_ils", "sum"),
-            unrealized_inflationary_ils=("inflationary_gain_ils", "sum"), est_tax_ils=("tax_ils", "sum"))
-        pos["avg_cost_native"] = pos["cost_native"] / pos["quantity"]
-        pos["avg_cost_usd"] = pos["cost_usd"] / pos["quantity"]
-        pos["avg_cost_ils"] = pos["cost_ils"] / pos["quantity"]
-        pos["unrealized_net_after_tax_ils"] = pos["unrealized_nominal_ils"] - pos["est_tax_ils"]
-        pos = _clean_frame(pos)
+            # FIFO-aware TLH candidates with cumulative running-minimum netting:
+            # an underwater lot is actionable iff cumulative FIFO real PnL drops below `min_cum_loss`.
+            tlh_rows = []
+            for t in tickers:
+                t_lots = lots_df[lots_df["ticker"] == t]
+                cum_real_pnl = 0.0
+                min_cum_loss = 0.0
+                for lr in t_lots.itertuples(index=False):
+                    lot_gain = _scalar_float(lr.real_gain_ils)
+                    lot_loss = _scalar_float(lr.real_loss_ils)
+                    cum_real_pnl += lot_gain + lot_loss
+                    if lot_loss < -QTY_EPSILON and cum_real_pnl < (min_cum_loss - QTY_EPSILON):
+                        harvestable_net_loss = cum_real_pnl - min_cum_loss
+                        fifo_prior_gain = max(0.0, (-lot_loss) - (-harvestable_net_loss))
+                        min_cum_loss = cum_real_pnl
+                        tlh_rows.append({
+                            "ticker": lr.ticker,
+                            "lot_id": int(lr.lot_id),
+                            "buy_date": lr.buy_date,
+                            "quantity": _scalar_float(lr.quantity),
+                            "original_cost_ils": _scalar_float(lr.original_cost_ils),
+                            "proceeds_ils": _scalar_float(lr.proceeds_ils),
+                            "real_loss_ils": lot_loss,
+                            "harvestable_net_loss_ils": _scalar_float(harvestable_net_loss),
+                            "fifo_prior_gain_ils": _scalar_float(fifo_prior_gain),
+                        })
 
-        u_gains = _scalar_float(lots_df["real_gain_ils"].sum())
-        u_losses = -_scalar_float(lots_df["real_loss_ils"].sum())
-        liq_taxable = max(0.0, u_gains - u_losses - unused_shield)
-        liq_tax = CAPITAL_GAINS_TAX_RATE * liq_taxable
-        nominal = _scalar_float(lots_df["nominal_gain_ils"].sum())
+            if tlh_rows:
+                tlh_rows.sort(key=lambda r: (r["harvestable_net_loss_ils"], r["ticker"], r["lot_id"]))
+                rem_ytd_taxable = max(0.0, ytd_taxable)
+                for row_item in tlh_rows:
+                    net_loss_abs = -row_item["harvestable_net_loss_ils"]
+                    ytd_used = min(net_loss_abs, rem_ytd_taxable)
+                    rem_ytd_taxable = max(0.0, rem_ytd_taxable - ytd_used)
+                    immediate_shield = CAPITAL_GAINS_TAX_RATE * net_loss_abs
+                    ytd_offset = CAPITAL_GAINS_TAX_RATE * ytd_used
+                    row_item["potential_tax_saving_ils"] = _scalar_float(ytd_offset)
+                    row_item["immediate_tax_shield_ils"] = _scalar_float(immediate_shield)
+                    row_item["ytd_tax_offset_ils"] = _scalar_float(ytd_offset)
+                    row_item["carry_forward_shield_ils"] = _scalar_float(max(0.0, immediate_shield - ytd_offset))
+                tlh = _clean_frame(pd.DataFrame(tlh_rows))
+            else:
+                tlh = pd.DataFrame()
 
-        tlh = lots_df[lots_df["real_loss_ils"] < 0.0][
-            ["ticker", "lot_id", "buy_date", "quantity", "original_cost_ils", "proceeds_ils", "real_loss_ils"]].copy()
-        if not tlh.empty:
-            tlh["potential_tax_saving_ils"] = CAPITAL_GAINS_TAX_RATE * np.minimum(-tlh["real_loss_ils"], ytd_taxable)
-            tlh = _clean_frame(tlh.sort_values("real_loss_ils").reset_index(drop=True))
-
-        totals = {
-            "fx_usd_ils": fx_now, "cpi": cpi_now,
-            "market_value_ils": _scalar_float(lots_df["market_value_ils"].sum()),
-            "market_value_usd": _scalar_float(lots_df["market_value_usd"].sum()),
-            "cost_ils": _scalar_float(lots_df["original_cost_ils"].sum()),
-            "unrealized_nominal_ils": nominal,
-            "unrealized_real_gains_ils": u_gains, "unrealized_real_losses_ils": u_losses,
-            "unused_loss_shield_ils": unused_shield,
-            "est_liquidation_tax_ils": liq_tax,
-            "unrealized_net_after_tax_ils": nominal - liq_tax,
-            "ytd_taxable_real_gain_ils": ytd_taxable,
-            "cash": self.cash_balances(state),
-            "available_cash_usd": _scalar_float(avail_usd),
-            "available_cash_ils": _scalar_float(avail_ils),
-            "invested_capital_usd": _scalar_float(inv_usd),
-            "invested_capital_ils": _scalar_float(inv_ils),
-            "withdrawn_capital_usd": _scalar_float(wdr_usd),
-            "withdrawn_capital_ils": _scalar_float(wdr_ils),
-        }
-        res_snap = {"as_of": as_of_ts.strftime("%Y-%m-%d"), "positions": pos, "lots": lots_df,
-                    "tlh_candidates": tlh, "totals": totals}
-        if market_prices is None:
-            self._snapshot_cache[cache_key] = res_snap
-        return res_snap
+            totals = {
+                "fx_usd_ils": fx_now, "cpi": cpi_now,
+                "market_value_ils": _scalar_float(lots_df["market_value_ils"].sum()),
+                "market_value_usd": _scalar_float(lots_df["market_value_usd"].sum()),
+                "cost_ils": _scalar_float(lots_df["original_cost_ils"].sum()),
+                "cost_usd": _scalar_float(lots_df["cost_usd"].sum()),
+                "unrealized_nominal_ils": nominal,
+                "unrealized_real_gains_ils": u_gains, "unrealized_real_losses_ils": u_losses,
+                "unused_loss_shield_ils": unused_shield,
+                "est_liquidation_tax_ils": liq_tax,
+                "unrealized_net_after_tax_ils": nominal - liq_tax,
+                "ytd_taxable_real_gain_ils": ytd_taxable,
+                "cumulative_dividend_withholding_ils": cum_div_wh_ils,
+                "cash": self.cash_balances(state),
+                "available_cash_usd": _scalar_float(avail_usd),
+                "available_cash_ils": _scalar_float(avail_ils),
+                "invested_capital_usd": _scalar_float(inv_usd),
+                "invested_capital_ils": _scalar_float(inv_ils),
+                "withdrawn_capital_usd": _scalar_float(wdr_usd),
+                "withdrawn_capital_ils": _scalar_float(wdr_ils),
+            }
+            res_snap = {"as_of": as_of_str, "positions": pos, "lots": lots_df,
+                        "tlh_candidates": tlh, "totals": totals}
+            if can_cache:
+                while len(self._snapshot_cache) >= SNAPSHOT_CACHE_MAX_SIZE:
+                    self._snapshot_cache.popitem(last=False)
+                self._snapshot_cache[cache_key] = (res_snap, now)
+            return res_snap
