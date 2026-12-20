@@ -15,6 +15,7 @@ Provides:
 
 import functools
 import gc
+import hashlib
 import os
 import shutil
 import socket
@@ -35,6 +36,39 @@ DATA_DIR = os.path.join(PROJECT_ROOT, "data")
 LIVE_PRICE_CACHE_PATH = os.path.join(DATA_DIR, "portfolio_price_cache.parquet")
 LIVE_MACRO_CACHE_PATH = os.path.join(DATA_DIR, "fx_cpi_cache.parquet")
 LIVE_LEDGER_PATH = os.path.join(DATA_DIR, "portfolio_transactions.parquet")
+LIVE_SIMFIN_PARQUET_PATH = os.path.join(DATA_DIR, "raw_simfin", "us-shareprices-daily.parquet")
+LIVE_PARQUET_PATHS = (
+    LIVE_LEDGER_PATH,
+    LIVE_PRICE_CACHE_PATH,
+    LIVE_MACRO_CACHE_PATH,
+    LIVE_SIMFIN_PARQUET_PATH,
+)
+
+
+def snapshot_parquet_hashes(paths=LIVE_PARQUET_PATHS) -> dict:
+    """Return {path: sha256_hex_or_None} for each Parquet path."""
+    hashes = {}
+    for path in paths:
+        if not os.path.exists(path):
+            hashes[path] = None
+            continue
+        h = hashlib.sha256()
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                h.update(chunk)
+        hashes[path] = h.hexdigest()
+    return hashes
+
+
+def assert_parquet_hashes_unchanged(before: dict, paths=LIVE_PARQUET_PATHS) -> dict:
+    """Assert that every live Parquet file hash matches `before` byte-for-byte."""
+    after = snapshot_parquet_hashes(paths)
+    diffs = []
+    for path in paths:
+        if before.get(path) != after.get(path):
+            diffs.append(f"{os.path.relpath(path, PROJECT_ROOT)}: before={before.get(path)} after={after.get(path)}")
+    assert not diffs, "[LIVE DATA MUTATION] Live Parquet SHA-256 mismatch:\n  " + "\n  ".join(diffs)
+    return after
 
 _COUNT_KEYS = (
     "tier1_calls",
@@ -148,10 +182,16 @@ def reset_all_caches(include_screener: bool = True) -> None:
                 for key in ("fund_mtime", "price_mtime"):
                     if key in bt_cache:
                         bt_cache[key] = 0.0
+            bt_res_cache = getattr(mod, "_BACKTEST_RESULT_CACHE", None)
+            if isinstance(bt_res_cache, dict):
+                bt_res_cache.clear()
 
     for mod in _loaded_module_aliases("api.main"):
         if hasattr(mod, "reset_portfolio_runtime"):
             mod.reset_portfolio_runtime()
+        calc_cache = getattr(mod, "_calculate_result_cache", None)
+        if isinstance(calc_cache, dict):
+            calc_cache.clear()
 
     gc.collect()
 
