@@ -1076,6 +1076,8 @@ def portfolio_transactions():
                 "total_rows": int(report["total_rows"]),
                 "skipped_count": int(report["skipped_count"]),
                 "skipped_rows": report["skipped_rows"],
+                "warnings": report.get("warnings", []),
+                "normalized_agorot_rows": report.get("normalized_agorot_rows", []),
                 "message": (
                     f"All {report['imported_count']} transactions imported successfully!"
                     if report["skipped_count"] == 0

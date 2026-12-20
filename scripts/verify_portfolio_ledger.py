@@ -512,6 +512,137 @@ def test_case_7_zero_price_split_folding_and_pre_split_basis_alignment(tmp_dir: 
     print("[PASS] Case 7: Zero-Price Split Row Folding (XLK 24 sh @ $104.90) & Heuristic Pass B Disabled (NVDA)")
 
 
+def test_case_8_tase_implicit_agorot_csv_normalization(tmp_dir: str) -> None:
+    """
+    Case 8: Implicit-Currency `.TA` Agorot-to-ILS Normalization on Yahoo Finance CSV Import
+    Verifies:
+      - Yahoo Finance `.TA` CSV without a `Currency` column auto-normalizes Agorot share prices
+        by / 100.0 into ILS using offline local cache anchors and CSV cohort propagation.
+      - Commissions (`fee`) remain unscaled in ILS (e.g. `5.0`, not `0.05`).
+      - Cost basis, realized P&L, snapshot cost, and `available_cash["ILS"]` match normalized ILS.
+      - Warnings and `normalized_agorot_rows` surface every auto-normalized row.
+      - Explicit `Currency=ILS` rows are trusted without false-positive scaling; explicit `Currency=ILA`
+        still divides by 100.0.
+      - Zero external network calls.
+    """
+    macro = _build_mock_macro_provider({
+        "2024-02-01": (3.70, 100.0),
+        "2024-05-01": (3.70, 101.0),
+        "2024-08-01": (3.70, 102.0),
+    })
+
+    def _mock_tase_prices(tickers, start_date, end_date):
+        s_ts = pd.Timestamp(start_date).normalize()
+        e_ts = pd.Timestamp(end_date).normalize()
+        grid = pd.date_range(s_ts, e_ts, freq="D")
+        df = pd.DataFrame(index=grid, dtype="float64")
+        ref_map = {"PEAX.TA": 5.50, "KMDA.TA": 23.80, "HIPR.TA": 36.80}
+        for t in tickers:
+            if t in ref_map:
+                df[t] = ref_map[t]
+        return df, {t: "ILS" for t in tickers}
+
+    yahoo_ta_csv = "\n".join([
+        "Symbol,Trade Date,Purchase Price,Quantity,Commission,Transaction Type",
+        "PEAX.TA,20240201,540.0,100,5.0,BUY",
+        "PEAX.TA,20240501,600.0,40,5.0,SELL",
+        "KMDA.TA,20240201,2350.0,50,5.0,BUY",
+        "HIPR.TA,20240201,3650.0,20,5.0,BUY",
+        "HIPR.TA,20240801,3800.0,20,5.0,SELL",
+        "UNCA.TA,20240201,540.0,10,5.0,BUY",
+    ])
+
+    ledger = PortfolioLedger(
+        path=os.path.join(tmp_dir, "tase_agorot.parquet"),
+        macro_provider=macro,
+        price_provider=_mock_tase_prices,
+    )
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        report = ledger.import_csv(yahoo_ta_csv, replace=True, return_report=True)
+
+    assert report["status"] == "success" and report["imported_count"] == 6 and report["skipped_count"] == 0
+    assert len(report["normalized_agorot_rows"]) == 6, f"Expected 6 normalized rows, got {report}"
+    assert len(report["warnings"]) == 6, f"Expected 6 warnings, got {report}"
+    assert any("Auto-normalized implicit Agorot price" in str(w.message) for w in caught)
+
+    methods_by_sym = {r["symbol"]: r["method"] for r in report["normalized_agorot_rows"]}
+    assert methods_by_sym["PEAX.TA"] == "local_cache"
+    assert methods_by_sym["KMDA.TA"] == "local_cache"
+    assert methods_by_sym["HIPR.TA"] == "local_cache"
+    assert methods_by_sym["UNCA.TA"] == "csv_cohort"
+
+    tx_df = ledger.transactions()
+    assert (tx_df["currency"] == "ILS").all()
+    assert (tx_df["fee"] == 5.0).all(), "Commissions must NOT be scaled by 1/100"
+
+    peax_buy = tx_df[(tx_df["ticker"] == "PEAX.TA") & (tx_df["tx_type"] == "BUY")].iloc[0]
+    peax_sell = tx_df[(tx_df["ticker"] == "PEAX.TA") & (tx_df["tx_type"] == "SELL")].iloc[0]
+    kmda_buy = tx_df[(tx_df["ticker"] == "KMDA.TA") & (tx_df["tx_type"] == "BUY")].iloc[0]
+    hipr_buy = tx_df[(tx_df["ticker"] == "HIPR.TA") & (tx_df["tx_type"] == "BUY")].iloc[0]
+    hipr_sell = tx_df[(tx_df["ticker"] == "HIPR.TA") & (tx_df["tx_type"] == "SELL")].iloc[0]
+    unca_buy = tx_df[(tx_df["ticker"] == "UNCA.TA") & (tx_df["tx_type"] == "BUY")].iloc[0]
+    _assert_close(float(peax_buy["price"]), 5.40, "PEAX.TA BUY normalized price")
+    _assert_close(float(peax_sell["price"]), 6.00, "PEAX.TA SELL normalized price")
+    _assert_close(float(kmda_buy["price"]), 23.50, "KMDA.TA BUY normalized price")
+    _assert_close(float(hipr_buy["price"]), 36.50, "HIPR.TA BUY normalized price")
+    _assert_close(float(hipr_sell["price"]), 38.00, "HIPR.TA SELL normalized price")
+    _assert_close(float(unca_buy["price"]), 5.40, "UNCA.TA BUY cohort-normalized price")
+
+    # Verify realized P&L in normalized ILS
+    # PEAX.TA: 40 sh bought @ 5.40 + 40/100 * 5.0 fee = 218.00 ILS; sold @ 6.00 - 5.0 fee = 235.00 ILS -> nominal +17.00 ILS
+    #   CPI ratio = 101/100 = 1.01 -> AdjustedCost = 220.18 ILS -> real gain = 14.82 ILS
+    # HIPR.TA: 20 sh bought @ 36.50 + 5.0 fee = 735.00 ILS; sold @ 38.00 - 5.0 fee = 755.00 ILS -> nominal +20.00 ILS
+    #   CPI ratio = 102/100 = 1.02 -> AdjustedCost = 749.70 ILS -> real gain = 5.30 ILS
+    rl = ledger.realized_lots()
+    assert len(rl) == 2
+    r_peax = rl[rl["ticker"] == "PEAX.TA"].iloc[0]
+    r_hipr = rl[rl["ticker"] == "HIPR.TA"].iloc[0]
+    _assert_close(float(r_peax["original_cost_ils"]), 218.00, "PEAX.TA Realized OriginalCost ILS")
+    _assert_close(float(r_peax["proceeds_ils"]), 235.00, "PEAX.TA Realized Proceeds ILS")
+    _assert_close(float(r_peax["nominal_gain_ils"]), 17.00, "PEAX.TA Realized Nominal Gain ILS")
+    _assert_close(float(r_peax["real_gain_ils"]), 14.82, "PEAX.TA Realized Real Gain ILS")
+    _assert_close(float(r_hipr["original_cost_ils"]), 735.00, "HIPR.TA Realized OriginalCost ILS")
+    _assert_close(float(r_hipr["proceeds_ils"]), 755.00, "HIPR.TA Realized Proceeds ILS")
+    _assert_close(float(r_hipr["nominal_gain_ils"]), 20.00, "HIPR.TA Realized Nominal Gain ILS")
+    _assert_close(float(r_hipr["real_gain_ils"]), 5.30, "HIPR.TA Realized Real Gain ILS")
+
+    # Verify available cash in normalized ILS:
+    # 2024-05-01 PEAX sell adds 235.00 ILS; 2024-08-01 HIPR sell adds 755.00 ILS -> 990.00 ILS
+    # (No earlier BUY was funded from cash, so all BUYs drew external capital.)
+    _assert_close(ledger.capital_buckets()["available_cash"]["ILS"], 990.00, "Available Cash ILS (normalized)")
+
+    # Verify snapshot open cost basis in normalized ILS:
+    # PEAX remaining 60 sh: 60*5.40 + 3.0 = 327.00
+    # KMDA open 50 sh: 50*23.50 + 5.0 = 1180.00
+    # UNCA open 10 sh: 10*5.40 + 5.0 = 59.00  -> total = 1566.00 ILS
+    snap = ledger.snapshot(as_of="2024-08-01", market_prices={"PEAX.TA": 6.00, "KMDA.TA": 24.00, "UNCA.TA": 5.40})
+    _assert_close(snap["totals"]["cost_ils"], 1566.00, "Snapshot Open Cost Basis ILS (normalized)")
+
+    # Verify explicit currency semantics are preserved:
+    # Currency=ILS is trusted as ILS (no auto-scaling); Currency=ILA divides by 100.0
+    explicit_csv = "\n".join([
+        "Symbol,Trade Date,Purchase Price,Quantity,Commission,Currency,Transaction Type",
+        "NICE.TA,20240201,600.0,10,5.0,ILS,BUY",
+        "PEAX.TA,20240201,540.0,10,5.0,ILA,BUY",
+    ])
+    exp_ledger = PortfolioLedger(
+        path=os.path.join(tmp_dir, "tase_explicit.parquet"),
+        macro_provider=macro,
+        price_provider=_mock_tase_prices,
+    )
+    exp_report = exp_ledger.import_csv(explicit_csv, replace=True, return_report=True)
+    assert exp_report["status"] == "success" and exp_report["imported_count"] == 2
+    assert len(exp_report["normalized_agorot_rows"]) == 0
+    assert len(exp_report["warnings"]) == 0
+    exp_tx = exp_ledger.transactions()
+    _assert_close(float(exp_tx[exp_tx["ticker"] == "NICE.TA"].iloc[0]["price"]), 600.0, "Explicit ILS preserved")
+    _assert_close(float(exp_tx[exp_tx["ticker"] == "PEAX.TA"].iloc[0]["price"]), 5.40, "Explicit ILA divided by 100")
+    assert (exp_tx["fee"] == 5.0).all()
+
+    print("[PASS] Case 8: Implicit-Currency .TA Agorot Normalization, Unscaled Fees, Warnings & Explicit Currency Preservation")
+
+
 def run_all_tests() -> None:
     print("=== AlphaQuant Phase 2: Portfolio Ledger & Israeli Tax Verification Suite ===")
     with HermeticTestHarness(copy_price_cache=True, copy_macro_cache=True) as harness:
@@ -524,6 +655,7 @@ def run_all_tests() -> None:
             test_fifo_partial_lots_tase_cpi_dividends_and_snapshot,
             test_case_6_yahoo_finance_fault_tolerant_csv_importer,
             test_case_7_zero_price_split_folding_and_pre_split_basis_alignment,
+            test_case_8_tase_implicit_agorot_csv_normalization,
         ):
             reset_all_caches(include_screener=False)
             test_fn(tmp_dir)

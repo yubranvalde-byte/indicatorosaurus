@@ -61,6 +61,10 @@ SNAPSHOT_CACHE_TTL_SECONDS = 300.0
 SNAPSHOT_CACHE_MAX_SIZE = 16
 CANONICAL_SPLIT_FACTORS = (2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 50)
 SPLIT_RATIO_TOLERANCE = 0.22
+TASE_AGOROT_RATIO_MIN = 35.0
+TASE_AGOROT_RATIO_MAX = 300.0
+TASE_AGOROT_UNANCHORED_MEDIAN_THRESHOLD = 2500.0
+TASE_AGOROT_COHORT_MIN_PRICE = 100.0
 TX_TYPE_PRIORITY = {
     "CASH_DEPOSIT": 0,
     "BUY": 1,
@@ -704,6 +708,129 @@ class PortfolioLedger:
                 allow_file_path=allow_file_path,
             )
 
+    def _normalize_implicit_tase_agorot_candidates(self, candidates: list, base: pd.DataFrame) -> list:
+        """
+        Detect and normalize Agorot-denominated BUY/SELL prices (1 ILS = 100 Agorot) for `.TA`
+        CSV candidates that omit an explicit Currency column (or leave it blank).
+        Strictly offline: uses only `self.price_provider` (if injected), local Tier-2/Tier-1 cache
+        via `resolve_prices(..., allow_partial=True, local_only=True)`, existing ledger prices,
+        or deterministic offline magnitude/cohort heuristics. Never scales commissions (`fee`).
+        """
+        eligible = [
+            c for c in candidates
+            if str(c.get("ticker", "")).endswith(".TA")
+            and c.get("tx_type") in ("BUY", "SELL")
+            and not c.get("has_explicit_currency", False)
+            and not c.get("is_zero_price_buy", False)
+            and _scalar_float(c.get("price"), 0.0) > 0.0
+        ]
+        if not eligible:
+            return []
+
+        ta_tickers = sorted({str(c["ticker"]) for c in eligible})
+        min_dt = pd.Timestamp(min(str(c["date"]) for c in eligible)).normalize()
+        max_dt = max(
+            pd.Timestamp(max(str(c["date"]) for c in eligible)).normalize(),
+            pd.Timestamp.now().normalize(),
+        )
+
+        px_df = None
+        try:
+            if self.price_provider is not None:
+                px_df, _ = self.price_provider(ta_tickers, min_dt, max_dt)
+            else:
+                from price_resolver import resolve_prices
+                px_df, _ = resolve_prices(ta_tickers, min_dt, max_dt, allow_partial=True, local_only=True)
+        except Exception:
+            px_df = None
+
+        # Precompute positive finite series per ticker from local price data
+        pos_px_series = {}
+        if px_df is not None and not px_df.empty:
+            for t in ta_tickers:
+                if t in px_df.columns:
+                    s = pd.to_numeric(px_df[t], errors="coerce").astype("float64")
+                    s = s[np.isfinite(s) & (s > 0.0)]
+                    if not s.empty:
+                        pos_px_series[t] = s.sort_index()
+
+        # Secondary local anchor: median positive BUY/SELL price already stored in the ledger
+        ledger_medians = {}
+        if base is not None and not base.empty:
+            b_ta = base[
+                base["ticker"].astype(str).str.upper().str.strip().str.endswith(".TA")
+                & base["tx_type"].isin(["BUY", "SELL"])
+            ]
+            if not b_ta.empty:
+                for t_val, grp in b_ta.groupby(b_ta["ticker"].astype(str).str.upper().str.strip()):
+                    vals = pd.to_numeric(grp["price"], errors="coerce").astype("float64")
+                    vals = vals[np.isfinite(vals) & (vals > 0.0)]
+                    if not vals.empty:
+                        ledger_medians[t_val] = float(vals.median())
+
+        def _get_local_ref(ticker: str, date_str: str):
+            s = pos_px_series.get(ticker)
+            if s is not None and not s.empty:
+                ts = pd.Timestamp(date_str).normalize()
+                prior = s.loc[:ts]
+                if not prior.empty:
+                    return float(prior.iloc[-1]), "local_cache"
+                return float(s.median()), "local_cache"
+            if ticker in ledger_medians:
+                return ledger_medians[ticker], "ledger_anchor"
+            return None, None
+
+        def _apply_scale(cand: dict, method: str) -> dict:
+            orig_px = float(cand["price"])
+            norm_px = orig_px / 100.0
+            cand["price"] = norm_px
+            return {
+                "line": int(cand.get("line", 0)),
+                "symbol": str(cand["ticker"]),
+                "date": str(cand["date"]),
+                "original_price": orig_px,
+                "normalized_price": norm_px,
+                "method": method,
+            }
+
+        groups = {}
+        for c in eligible:
+            groups.setdefault(str(c["ticker"]), []).append(c)
+
+        normalizations = []
+        csv_cohort_is_agorot = False
+        unanchored_groups = {}
+
+        # Pass 1: Anchored ratio checks & high-magnitude unanchored threshold
+        for ticker, grp in groups.items():
+            has_anchor = any(_get_local_ref(ticker, str(c["date"]))[0] is not None for c in grp)
+            if has_anchor:
+                for c in grp:
+                    ref_px, ref_src = _get_local_ref(ticker, str(c["date"]))
+                    if ref_px is not None and ref_px > 0.0:
+                        ratio = float(c["price"]) / ref_px
+                        if TASE_AGOROT_RATIO_MIN <= ratio <= TASE_AGOROT_RATIO_MAX:
+                            normalizations.append(_apply_scale(c, ref_src))
+                            csv_cohort_is_agorot = True
+            else:
+                med_px = float(np.median([float(c["price"]) for c in grp]))
+                if med_px > TASE_AGOROT_UNANCHORED_MEDIAN_THRESHOLD:
+                    for c in grp:
+                        normalizations.append(_apply_scale(c, "threshold"))
+                    csv_cohort_is_agorot = True
+                else:
+                    unanchored_groups[ticker] = (grp, med_px)
+
+        # Pass 2: CSV cohort propagation to unanchored .TA tickers in the same Agorot batch
+        if csv_cohort_is_agorot:
+            for ticker, (grp, med_px) in unanchored_groups.items():
+                if med_px >= TASE_AGOROT_COHORT_MIN_PRICE:
+                    for c in grp:
+                        normalizations.append(_apply_scale(c, "csv_cohort"))
+
+        normalizations.sort(key=lambda x: x["line"])
+        return normalizations
+
     def _import_csv_locked(
         self,
         csv_source,
@@ -841,11 +968,12 @@ class PortfolioLedger:
                 })
                 continue
 
-            raw_ccy_upper = str(raw_ccy).strip().upper() if not _is_blank_csv_val(raw_ccy) else ""
+            has_explicit_currency = not _is_blank_csv_val(raw_ccy)
+            raw_ccy_upper = str(raw_ccy).strip().upper() if has_explicit_currency else ""
             if raw_ccy_upper in ("ILA", "AGOROT", "AG"):
                 ccy_val = "ILS"
                 price_val = float(price_val) / 100.0
-            elif _is_blank_csv_val(raw_ccy):
+            elif not has_explicit_currency:
                 ccy_val = "ILS" if symbol_str.endswith(".TA") else "USD"
             else:
                 ccy_val = raw_ccy_upper
@@ -865,6 +993,7 @@ class PortfolioLedger:
                 "price": float(price_val),
                 "fee": float(fee_val),
                 "currency": ccy_val,
+                "has_explicit_currency": has_explicit_currency,
                 "notes": notes_val,
                 "raw_tx_id": raw_tx_id,
                 "is_zero_price_buy": is_zero_price_buy,
@@ -874,6 +1003,7 @@ class PortfolioLedger:
             })
 
         base = self._empty_frame() if should_replace else self._tx.copy()
+        raw_agorot_normalizations = self._normalize_implicit_tase_agorot_candidates(candidates, base)
 
         # Combine existing base rows + candidate rows under canonical chronological ordering
         combined_events = []
@@ -1069,6 +1199,17 @@ class PortfolioLedger:
             self._commit(pd.concat([base, new_df], ignore_index=True))
 
         skipped_rows.sort(key=lambda x: x["line"])
+        accepted_lines = {int(c.get("line", 0)) for c in accepted_candidates}
+        normalized_agorot_rows = [n for n in raw_agorot_normalizations if n["line"] in accepted_lines]
+        import_warnings = [
+            (
+                f"Line {n['line']} ({n['symbol']}): Auto-normalized implicit Agorot price "
+                f"{n['original_price']:g} -> {n['normalized_price']:g} ILS ({n['method']})"
+            )
+            for n in normalized_agorot_rows
+        ]
+        for w_msg in import_warnings:
+            warnings.warn(w_msg)
         if return_report:
             return {
                 "status": "success" if len(skipped_rows) == 0 else "partial",
@@ -1076,6 +1217,8 @@ class PortfolioLedger:
                 "total_rows": total_rows,
                 "skipped_count": len(skipped_rows),
                 "skipped_rows": skipped_rows,
+                "warnings": import_warnings,
+                "normalized_agorot_rows": normalized_agorot_rows,
             }
         return imported_user_rows
 
