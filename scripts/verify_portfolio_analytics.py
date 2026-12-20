@@ -316,39 +316,66 @@ def test_6_cash_sweep_parity_cash_modes_and_const_fx_slicing(tmp_dir: str) -> No
 
 def test_5_pre_split_nvda_twr_invariance_and_otc_anchoring(tmp_dir: str) -> None:
     """
-    Test 5: Pre-Split Basis Alignment TWR Smoothness (`NVDA` 10:1) & OTC/Delisted Price Anchoring (`LAZRQ`).
+    Test 5: Post-Split NVDA TWR Smoothness, Disabled Heuristic Pass B Reconciliation & Fallback Anchoring.
     Verifies:
-      - Unadjusted pre-split `NVDA` trades (`BUY 13 @ $450.00` in 2023, `SELL 13 @ $521.00` on `2024-01-11`)
-        evaluated against split-adjusted `us-shareprices-daily.parquet` prices (`~$45-$54.73`) do NOT cause
-        an artificial -90% holding-period valuation collapse or a phantom +900% vertical TWR jump on `2024-01-11`.
-      - Delisted/uncovered ticker with leading NaNs (`LAZRQ`) seeds its transaction-date price from the
-        split-aligned execution price and forward-fills (`ffill`) without `.bfill()` or `0.0` coercion.
+      - Split-adjusted `NVDA` trades (`40 @ $40.20`, `40 @ $45.00`, `50 @ $49.90`, `SELL 130 @ $52.10`)
+        evaluated against split-adjusted `us-shareprices-daily.parquet` produce smooth TWR with no spike.
+      - Unadjusted pre-split `NVDA` rows are NOT heuristically mutated by Pass B and reconcile to `0.00`
+        against `PortfolioLedger.snapshot()`.
+      - Unpriced/delisted ticker fallback anchoring (`LAZRQ` / synthetic uncached ticker) seeds from
+        Wave 4B `fallback_execution_price()` without `.bfill()` or `0.0` coercion.
     """
-    ledger_path = os.path.join(tmp_dir, "test5_split_twr.parquet")
-    ledger = PortfolioLedger(path=ledger_path)
+    # (a) Split-adjusted NVDA trades produce smooth TWR
+    ledger_adj = PortfolioLedger(path=os.path.join(tmp_dir, "test5_adj_nvda.parquet"))
+    ledger_adj.add_transaction("2023-08-10", "NVDA", "BUY", quantity=40.0, price=40.20, fee=0.0, currency="USD")
+    ledger_adj.add_transaction("2023-10-12", "NVDA", "BUY", quantity=40.0, price=45.00, fee=0.0, currency="USD")
+    ledger_adj.add_transaction("2023-11-20", "NVDA", "BUY", quantity=50.0, price=49.90, fee=0.0, currency="USD")
+    ledger_adj.add_transaction("2024-01-11", "NVDA", "SELL", quantity=130.0, price=52.10, fee=0.0, currency="USD")
+    ledger_adj.add_transaction("2024-01-12", "AAPL", "BUY", quantity=30.0, price=185.00, fee=0.0, currency="USD")
 
-    # Add unadjusted pre-split NVDA trades directly (simulating pre-existing unadjusted ledger rows)
-    ledger.add_transaction("2023-08-10", "NVDA", "BUY", quantity=4.0, price=402.00, fee=0.0, currency="USD")
-    ledger.add_transaction("2023-10-12", "NVDA", "BUY", quantity=4.0, price=450.00, fee=0.0, currency="USD")
-    ledger.add_transaction("2023-11-20", "NVDA", "BUY", quantity=5.0, price=499.00, fee=0.0, currency="USD")
-    ledger.add_transaction("2024-01-11", "NVDA", "SELL", quantity=13.0, price=521.00, fee=0.0, currency="USD")
-    # Also add an open position after the sale
-    ledger.add_transaction("2024-01-12", "AAPL", "BUY", quantity=30.0, price=185.00, fee=0.0, currency="USD")
+    an_adj = PortfolioAnalytics(ledger_adj)
+    daily_adj = an_adj.build_daily_series(end_date="2024-02-01")
+    _assert_no_nan_inf(daily_adj, "Test 5 Split-Adjusted NVDA Daily Series")
 
-    analytics = PortfolioAnalytics(ledger)
-    daily = analytics.build_daily_series(end_date="2024-02-01")
-    _assert_no_nan_inf(daily, "Test 5 Pre-Split NVDA Daily Series")
-
-    # Verify holdings value on 2024-01-10 (day before NVDA sale) reflects 130 split-adjusted shares (~$7,000), NOT 13 shares (~$700)
-    val_jan10 = float(daily.loc[pd.Timestamp("2024-01-10"), "holdings_value_usd"])
-    assert val_jan10 > 5000.0, f"Expected split-aligned NVDA holdings value > $5,000 on 2024-01-10, got ${val_jan10:.2f}"
-
-    # Verify single-day TWR return on 2024-01-11 (NVDA SELL date) has NO artificial vertical spike (|r_t| < 10%)
-    r_jan11 = float(daily.loc[pd.Timestamp("2024-01-11"), "twr_daily_usd"])
+    val_jan10 = float(daily_adj.loc[pd.Timestamp("2024-01-10"), "holdings_value_usd"])
+    assert val_jan10 > 5000.0, f"Expected split-adjusted NVDA holdings value > $5,000 on 2024-01-10, got ${val_jan10:.2f}"
+    r_jan11 = float(daily_adj.loc[pd.Timestamp("2024-01-11"), "twr_daily_usd"])
     assert abs(r_jan11) < 0.10, f"Expected smooth TWR on 2024-01-11 without split spike, got r_t={r_jan11:.4f}"
 
+    # (b) Unadjusted rows are NOT heuristically mutated and reconcile 0.00 with PortfolioLedger.snapshot()
+    ledger_raw = PortfolioLedger(path=os.path.join(tmp_dir, "test5_raw_nvda.parquet"))
+    ledger_raw.add_transaction("2023-08-10", "NVDA", "BUY", quantity=4.0, price=402.00, fee=0.0, currency="USD")
+    ledger_raw.add_transaction("2023-10-12", "NVDA", "BUY", quantity=4.0, price=450.00, fee=0.0, currency="USD")
+    ledger_raw.add_transaction("2023-11-20", "NVDA", "BUY", quantity=5.0, price=499.00, fee=0.0, currency="USD")
+    an_raw = PortfolioAnalytics(ledger_raw)
+    daily_raw = an_raw.build_daily_series(end_date="2024-01-10")
+    snap_raw = ledger_raw.snapshot(as_of="2024-01-10")
+    _assert_close(
+        float(daily_raw.loc[pd.Timestamp("2024-01-10"), "holdings_value_ils"]),
+        float(snap_raw["totals"]["market_value_ils"]),
+        "Test 5 unadjusted NVDA holdings reconcile 0.00 ILS with Ledger.snapshot()",
+        tol=1e-4,
+    )
+    _assert_close(float(an_raw._last_holdings_matrix.loc[pd.Timestamp("2024-01-10"), "NVDA"]), 13.0, "Pass B disabled: raw qty stays 13.0")
+
+    # (c) Unpriced/delisted ticker fallback anchoring via fallback_execution_price() (no .bfill() / 0.0)
+    def _empty_prices(tickers, s, e):
+        return pd.DataFrame(), {t: "USD" for t in tickers}
+
+    def _flat_macro(s, e):
+        g = pd.date_range(pd.Timestamp(s).normalize(), pd.Timestamp(e).normalize(), freq="D")
+        return pd.DataFrame({"USD_ILS": 3.70, "IL_CPI": 100.0}, index=g)
+
+    ledger_fb = PortfolioLedger(path=os.path.join(tmp_dir, "test5_fb.parquet"), macro_provider=_flat_macro)
+    ledger_fb.add_transaction("2024-01-05", "DELISTX", "BUY", quantity=10.0, price=2.50, fee=0.0, currency="USD")
+    ledger_fb.add_transaction("2024-01-10", "DELISTX", "SELL", quantity=4.0, price=3.00, fee=0.0, currency="USD")
+    an_fb = PortfolioAnalytics(ledger_fb, price_provider=_empty_prices, macro_provider=_flat_macro)
+    daily_fb = an_fb.build_daily_series(end_date="2024-01-15")
+    _assert_close(float(daily_fb.loc[pd.Timestamp("2024-01-09"), "holdings_value_usd"]), 25.0, "Fallback BUY anchor before SELL")
+    _assert_close(float(daily_fb.loc[pd.Timestamp("2024-01-15"), "holdings_value_usd"]), 18.0, "Fallback SELL anchor (6 sh * $3.00)")
+
     print(
-        f"[PASS] Test 5: Pre-Split NVDA 10:1 Basis Alignment & TWR Smoothness verified "
+        f"[PASS] Test 5: Split-adjusted NVDA TWR smoothness, Pass B removal parity, & fallback anchoring verified "
         f"(2024-01-10 Val=${val_jan10:,.2f}, 2024-01-11 Daily TWR={r_jan11 * 100.0:+.2f}%)."
     )
 

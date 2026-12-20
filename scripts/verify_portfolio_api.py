@@ -592,8 +592,8 @@ def run_api_verification():
         holdings_by_sym = {h["ticker"]: h for h in dna["holdings_dna"]}
         assert holdings_by_sym["AAPL"]["is_covered"] is True and 0.0 < holdings_by_sym["AAPL"]["quant_score"] <= 100.0
         assert holdings_by_sym["MSFT"]["is_covered"] is True and 0.0 < holdings_by_sym["MSFT"]["quant_score"] <= 100.0
-        assert holdings_by_sym["SPY"]["is_covered"] is False and holdings_by_sym["SPY"]["quant_status"] == "ETF_TASE"
-        assert holdings_by_sym["LUMI.TA"]["is_covered"] is False and holdings_by_sym["LUMI.TA"]["quant_status"] == "ETF_TASE"
+        assert holdings_by_sym["SPY"]["is_covered"] is False and holdings_by_sym["SPY"]["quant_status"] == "ETF" and holdings_by_sym["SPY"]["asset_class"] == "ETF"
+        assert holdings_by_sym["LUMI.TA"]["is_covered"] is False and holdings_by_sym["LUMI.TA"]["quant_status"] == "TASE_EQUITY" and holdings_by_sym["LUMI.TA"]["asset_class"] == "TASE_EQUITY"
 
         cov_mv = holdings_by_sym["AAPL"]["market_value_view"] + holdings_by_sym["MSFT"]["market_value_view"]
         tot_mv = sum(h["market_value_view"] for h in dna["holdings_dna"])
