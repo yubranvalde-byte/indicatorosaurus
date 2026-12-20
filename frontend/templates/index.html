@@ -191,8 +191,37 @@ tailwind.config = {
   </div>
 </div>
 
+<!-- Global Admin Token Modal (Prompted on HTTP 401 auth_required) -->
+<div id="admin-token-modal" class="fixed inset-0 z-[9985] hidden items-center justify-center p-4 bg-black/70 backdrop-blur-md opacity-0 transition-opacity duration-200" role="dialog" aria-modal="true" aria-labelledby="admin-token-title">
+  <div id="admin-token-dialog" class="aq-card p-6 max-w-md w-full transform scale-95 transition-transform duration-200 space-y-4">
+    <div class="flex items-start gap-3">
+      <div class="w-10 h-10 rounded-xl bg-primary/15 border border-primary/30 flex items-center justify-center flex-shrink-0">
+        <span class="material-symbols-outlined text-primary text-[20px]">lock</span>
+      </div>
+      <div class="space-y-1 flex-1 min-w-0">
+        <h3 id="admin-token-title" data-i18n="admin_modal_title" class="text-headline-sm font-bold text-on-surface">Admin Token Required</h3>
+        <p id="admin-token-desc" data-i18n="admin_modal_desc" class="text-xs sm:text-sm text-on-surface-variant leading-relaxed">Enter the ALPHAQUANT_ADMIN_TOKEN to modify the portfolio ledger. The token is stored locally in your browser.</p>
+      </div>
+    </div>
+    <form id="admin-token-form" class="space-y-3">
+      <div>
+        <label for="admin-token-input" data-i18n="admin_token_label" class="text-xs font-bold uppercase tracking-wider text-on-surface-variant block mb-1.5">Admin Token</label>
+        <input type="password" id="admin-token-input" autocomplete="off" data-i18n-placeholder="admin_token_placeholder" placeholder="Paste X-Admin-Token" class="w-full bg-surface-container-low border border-outline-variant rounded-xl px-3 py-2 text-sm text-on-surface focus:outline-none focus:border-primary num-ltr" />
+      </div>
+      <p id="admin-token-error" class="hidden text-xs text-tertiary font-medium"></p>
+      <div class="flex items-center justify-between gap-2 pt-3 border-t border-outline-variant">
+        <button type="button" id="admin-token-clear-btn" data-i18n="btn_clear_token" class="hidden px-3 py-2 rounded-xl bg-tertiary/10 hover:bg-tertiary/20 border border-tertiary/30 text-xs font-semibold text-tertiary transition-all">Clear Saved Token</button>
+        <div class="flex items-center gap-2 ms-auto">
+          <button type="button" id="admin-token-cancel-btn" data-i18n="btn_cancel" class="px-4 py-2 rounded-xl bg-surface-container-low hover:bg-surface-container-high border border-outline-variant text-xs sm:text-sm font-semibold text-on-surface-variant hover:text-on-surface transition-all">Cancel</button>
+          <button type="submit" id="admin-token-submit-btn" data-i18n="btn_save_token" class="px-4 py-2 rounded-xl aq-btn-primary text-xs sm:text-sm font-semibold transition-all shadow-sm">Save &amp; Continue</button>
+        </div>
+      </div>
+    </form>
+  </div>
+</div>
+
 <!-- Top Bar -->
-<header id="top-header" class="fixed top-0 right-0 bg-surface/80 backdrop-blur-xl border-b border-outline-variant flex justify-between items-center h-16 px-8 z-40 transition-all duration-200" style="left:288px">
+<header id="top-header" class="fixed top-0 bg-surface/80 backdrop-blur-xl border-b border-outline-variant flex justify-between items-center h-16 px-8 z-40 transition-all duration-200" style="inset-inline-start:288px;inset-inline-end:0px">
   <div class="flex items-center gap-4">
     <h1 class="text-headline-md font-bold text-on-surface whitespace-nowrap" data-i18n="app_title">Financial Intelligence Dashboard</h1>
     <!-- Workspace Switcher Navigation -->
@@ -234,7 +263,7 @@ tailwind.config = {
 </header>
 
 <!-- Sidebar -->
-<nav id="screener-sidebar" class="fixed left-0 top-0 h-full bg-surface/80 backdrop-blur-xl border-r border-outline-variant flex flex-col z-50 overflow-hidden" style="width:288px">
+<nav id="screener-sidebar" class="fixed top-0 h-full bg-surface/80 backdrop-blur-xl border-e border-outline-variant flex flex-col z-50 overflow-hidden" style="width:288px;inset-inline-start:0px">
   <!-- Logo -->
   <div class="px-5 pt-5 pb-3 border-b border-outline-variant flex-shrink-0">
     <div class="flex items-center justify-between">
@@ -326,7 +355,7 @@ tailwind.config = {
 </nav>
 
 <!-- Main Content -->
-<main id="main-viewport" class="overflow-y-auto overflow-x-hidden p-6 lg:p-8 transition-all duration-200" style="margin-left:288px;margin-top:64px;height:calc(100vh - 64px)">
+<main id="main-viewport" class="overflow-y-auto overflow-x-hidden p-6 lg:p-8 transition-all duration-200" style="margin-inline-start:288px;margin-top:64px;height:calc(100vh - 64px)">
   <div id="workspace-screener" class="max-w-[1360px] mx-auto">
     <div class="mb-6 flex flex-col sm:flex-row justify-between sm:items-center gap-4">
       <div>
@@ -402,13 +431,16 @@ tailwind.config = {
             <button id="bt-window-5y" onclick="setBacktestWindow('5y')" data-i18n="bt_5y" class="whitespace-nowrap px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all text-on-surface-variant hover:text-on-surface">5 Years</button>
           </div>
           <!-- Run button -->
-          <button id="run-backtest-btn" disabled onclick="runPortfolioBacktest()" class="whitespace-nowrap bg-primary/20 text-primary border border-primary/30 opacity-50 cursor-not-allowed font-bold text-xs sm:text-sm py-2 px-4 rounded-xl hover:bg-primary hover:text-on-primary transition-all flex items-center gap-1.5 active:scale-[.98]">
+          <button id="run-backtest-btn" onclick="runPortfolioBacktest()" class="whitespace-nowrap bg-primary/20 text-primary border border-primary/30 cursor-pointer font-bold text-xs sm:text-sm py-2 px-4 rounded-xl hover:bg-primary hover:text-on-primary transition-all flex items-center gap-1.5 active:scale-[.98]">
             <span class="material-symbols-outlined text-[16px]">monitoring</span>
             <span data-i18n="btn_run_backtest">Run Trailing Backtest</span>
           </button>
         </div>
       </div>
-      
+
+      <!-- Backtest Warnings Banner -->
+      <div id="backtest-warnings" class="hidden rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-700 dark:text-amber-300 space-y-1"></div>
+
       <!-- State Boundary Helper message -->
       <div id="backtest-helper-msg" class="text-center py-8 text-on-surface-variant/80 text-xs sm:text-sm bg-surface-container-low rounded-xl border border-dashed border-outline-variant flex flex-col items-center justify-center gap-2">
         <span class="material-symbols-outlined text-[24px] text-outline">info</span>
@@ -472,14 +504,17 @@ tailwind.config = {
           </div>
 
           <!-- Alpha Grid -->
-          <div class="bg-surface-container-low border border-outline-variant rounded-xl p-4 flex justify-between items-center">
-            <div>
-              <span class="text-[11px] text-secondary uppercase font-bold tracking-wide flex items-center"><span data-i18n="lbl_excess_alpha">Total Excess Return (Alpha)</span><span class="info-tooltip" data-term="Jensen's Alpha" tabindex="0">i</span></span>
-              <div id="kpi-total-alpha" class="text-2xl xl:text-3xl font-extrabold text-secondary mt-1 tracking-tight num-ltr">--</div>
+          <div class="bg-surface-container-low border border-outline-variant rounded-xl p-4 space-y-2.5">
+            <div class="flex justify-between items-center">
+              <div>
+                <span class="text-[11px] text-secondary uppercase font-bold tracking-wide flex items-center"><span data-i18n="lbl_excess_alpha">CAPM Jensen's Alpha</span><span class="info-tooltip" data-term="Jensen's Alpha" tabindex="0">i</span></span>
+                <div id="kpi-total-alpha" class="text-2xl xl:text-3xl font-extrabold text-secondary mt-1 tracking-tight num-ltr">--</div>
+              </div>
+              <div class="w-12 h-12 rounded-full bg-secondary/10 flex items-center justify-center border border-secondary/20">
+                <span class="material-symbols-outlined text-secondary text-[24px]">insights</span>
+              </div>
             </div>
-            <div class="w-12 h-12 rounded-full bg-secondary/10 flex items-center justify-center border border-secondary/20">
-              <span class="material-symbols-outlined text-secondary text-[24px]">insights</span>
-            </div>
+            <div id="backtest-meta-strip" class="pt-2 border-t border-outline-variant/60 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-on-surface-variant num-ltr"></div>
           </div>
         </div>
       </div>
@@ -497,10 +532,19 @@ tailwind.config = {
           <span class="material-symbols-outlined text-primary text-[26px]">account_balance_wallet</span>
           <h2 class="text-headline-lg text-on-surface font-bold" data-i18n="pf_title">Portfolio Intelligence &amp; Tax Engine</h2>
           <span id="pf-as-of-badge" class="px-3 py-1 rounded-full bg-surface-container border border-outline-variant text-xs font-mono text-on-surface-variant num-ltr whitespace-nowrap">As of --</span>
+          <span id="pf-macro-stale-badge" class="hidden inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-700 dark:text-amber-300 text-xs font-semibold whitespace-nowrap">
+            <span class="material-symbols-outlined text-[14px]">warning</span>
+            <span id="pf-macro-stale-text" data-i18n="macro_stale_notice">Macro data stale</span>
+          </span>
         </div>
         <p class="text-xs sm:text-sm text-on-surface-variant mt-1.5" data-i18n="pf_subtitle">Multi-currency FIFO tax lot accounting (Part E Section 88), exact TWR vs. XIRR attribution, and cash-flow matched benchmark simulation.</p>
       </div>
       <div class="flex flex-wrap xl:flex-nowrap items-center gap-2.5 flex-shrink-0">
+        <!-- Admin Token Control (Visible only when auth_enabled === true) -->
+        <button id="pf-admin-token-btn" type="button" onclick="openAdminTokenModal({ manage: true })" class="hidden whitespace-nowrap px-3 py-2 text-xs sm:text-sm rounded-xl bg-surface-container hover:bg-surface-bright border border-outline-variant font-semibold text-on-surface-variant hover:text-on-surface transition-all items-center gap-1.5">
+          <span id="pf-admin-token-icon" class="material-symbols-outlined text-[16px]">lock</span>
+          <span data-i18n="btn_admin_token">Admin Token</span>
+        </button>
         <!-- Two-Tier Progressive Disclosure Switcher (Standard Overview vs. Advanced Quant & Tax Lab) -->
         <div class="inline-flex flex-nowrap items-center bg-surface-container-low border border-outline-variant p-1 rounded-xl gap-1 shadow-sm">
           <button id="pf-tier-standard" onclick="setPortfolioViewTier('standard')" class="whitespace-nowrap rounded-lg px-3.5 py-1.5 text-xs sm:text-sm font-semibold transition-all bg-primary text-on-primary flex items-center gap-1.5">
@@ -1257,19 +1301,19 @@ tailwind.config = {
 // ── Indicator definitions (16 in INDICATOR_COLUMNS order) ───────────────────
 const INDICATORS = [
   { id:'sl-trailing-pe',      col:'TrailingPE',       label:'Trailing P/E',      icon:'timeline',      group:'Valuation',
-    tip:'Price vs trailing TTM earnings. Lower = cheaper entry point.',
+    tip:'Price vs trailing TTM earnings (monotonic inverted sigmoid; lower positive P/E scores higher).',
     fmt: v => v.toFixed(2) },
   { id:'sl-peg-ratio',        col:'EV_EBITDA',        label:'EV / EBITDA',       icon:'show_chart',    group:'Valuation',
-    tip:'Enterprise Value / EBITDA. Lower = cheaper valuation multiple.',
+    tip:'Enterprise Value / EBITDA (monotonic inverted sigmoid; lower positive multiple scores higher).',
     fmt: v => v.toFixed(2) },
   { id:'sl-fcf-yield',        col:'FCFYield',         label:'FCF Yield',         icon:'account_balance',group:'Valuation',
-    tip:'Free cash flow / market cap. Higher = more cash generation relative to price.',
+    tip:'Free cash flow / market cap (sector-neutral sigmoid; higher = better).',
     fmt: v => `${(v*100).toFixed(2)}%` },
   { id:'sl-revenue-growth',   col:'RevenueGrowth',    label:'Revenue Growth',    icon:'trending_up',   group:'Growth',
-    tip:'Year-over-year revenue increase rate.',
+    tip:'Year-over-year revenue increase rate (sector-neutral sigmoid; higher = better).',
     fmt: v => `${(v*100).toFixed(1)}%` },
   { id:'sl-eps-growth',       col:'EPSGrowth',        label:'EPS Growth',        icon:'bar_chart',     group:'Growth',
-    tip:'Year-over-year earnings per share increase.',
+    tip:'Year-over-year diluted earnings per share growth (sector-neutral sigmoid; higher = better).',
     fmt: v => `${(v*100).toFixed(1)}%` },
   { id:'sl-gross-margin',     col:'GrossMargin',      label:'Gross Margin',      icon:'percent',       group:'Profitability',
     tip:'Revenue remaining after cost of goods. Measures pricing power.',
@@ -1277,32 +1321,32 @@ const INDICATORS = [
   { id:'sl-op-margin',        col:'OperatingMargin',  label:'Operating Margin',  icon:'factory',       group:'Profitability',
     tip:'Profit from operations as % of revenue. Operational efficiency.',
     fmt: v => `${(v*100).toFixed(1)}%` },
-  { id:'sl-roic',             col:'ROIC',             label:'ROIC (ROA proxy)',   icon:'savings',       group:'Profitability',
-    tip:'Return on assets — capital efficiency proxy. Avoids ROE distortion from buybacks.',
+  { id:'sl-roic',             col:'ROIC',             label:'ROIC',              icon:'savings',       group:'Profitability',
+    tip:'NOPAT / Invested Capital — true capital efficiency across debt and equity.',
     fmt: v => `${(v*100).toFixed(1)}%` },
   { id:'sl-net-debt-ebitda',  col:'NetDebt_EBITDA',   label:'Net Debt / EBITDA', icon:'credit_card',   group:'Health',
-    tip:'Net Debt to EBITDA leverage ratio. Lower = safer balance sheet.',
+    tip:'Net Debt / EBITDA leverage ratio (monotonic inverted sigmoid; net cash rewarded, >15x insolvency gate).',
     fmt: v => v.toFixed(2) },
   { id:'sl-div-yield',        col:'ShareholderYield', label:'Shareholder Yield', icon:'payments',      group:'Income',
-    tip:'Total cash returned via dividends, net share buybacks, and debt reduction. Higher = better.',
+    tip:'Total cash returned via dividends, net share buybacks, and debt reduction (monotonic sigmoid; higher = better).',
     fmt: v => `${(v*100).toFixed(2)}%` },
-  { id:'sl-div-safety',       col:'FiveYDivGrowth',   label:'Div Safety',        icon:'calendar_month',group:'Income',
-    tip:'Payout ratio proxy for dividend sustainability.',
+  { id:'sl-div-safety',       col:'FiveYDivGrowth',   label:'5Y Div Growth',     icon:'calendar_month',group:'Income',
+    tip:'3–5Y annualized Dividend Per Share (DPS) compound annual growth rate (CAGR).',
     fmt: v => `${(v*100).toFixed(1)}%` },
   { id:'sl-payout',           col:'PayoutRatio',      label:'Payout Ratio',      icon:'pie_chart',     group:'Income',
-    tip:'% of earnings paid as dividends. Lower = more room for reinvestment.',
+    tip:'% of earnings paid as dividends (Goldilocks bell curve centered on sustainable 35%–70%).',
     fmt: v => `${(v*100).toFixed(1)}%` },
   { id:'sl-beta',             col:'Beta',             label:'Beta',              icon:'equalizer',     group:'Technical',
-    tip:'Volatility vs market. Higher beta = stronger momentum signal.',
+    tip:'Systematic sensitivity vs SPY (monotonic inverted sigmoid; lower beta rewarded as defensive).',
     fmt: v => v.toFixed(3) },
   { id:'sl-rsi',              col:'RSI',              label:'RSI (14-day)',       icon:'speed',         group:'Technical',
-    tip:"Wilder's RSI. Above 70 = overbought momentum. Below 30 = oversold.",
+    tip:"Wilder's 14-day EWM RSI (Goldilocks bell curve rewarding 45–60 healthy momentum, penalizing extremes).",
     fmt: v => v.toFixed(1) },
   { id:'sl-p200sma',          col:'PriceVs200SMA',    label:'Price / 200-SMA',   icon:'ssid_chart',    group:'Technical',
-    tip:'Current price divided by 200-day moving average. >1.0 = bullish trend.',
+    tip:'Price / 200-day SMA (monotonic sigmoid; higher = stronger uptrend; Momentum knockout > 1.0).',
     fmt: v => v.toFixed(4) },
   { id:'sl-rel-strength',     col:'RelativeStrength', label:'Relative Strength', icon:'leaderboard',   group:'Technical',
-    tip:'1-year stock return minus SPY 1-year return. Positive = outperformed market.',
+    tip:'1-year stock return minus SPY 1-year return (monotonic sigmoid; higher = stronger outperformance).',
     fmt: v => `${(v*100).toFixed(2)}%` },
 ];
 
@@ -1329,7 +1373,7 @@ let backtestWindow = '3y';
 let backtestChart = null;
 
 function escapeHTML(str) {
-  if (!str) return '';
+  if (str === null || str === undefined) return '';
   return String(str)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -1337,6 +1381,271 @@ function escapeHTML(str) {
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#039;');
 }
+
+// ── Shared Numeric, Ticker, Networking (AbortController) & Auth Helpers ──────
+const ADMIN_TOKEN_STORAGE_KEY = 'alphaquant_admin_token';
+const MAX_CSV_UPLOAD_BYTES = 4.5 * 1024 * 1024;
+const TICKER_REGEX = /^[A-Z0-9][A-Z0-9.\-]{0,14}$/;
+
+const _reqChannels = {
+  calculate: { controller: null, seq: 0 },
+  backtest: { controller: null, seq: 0 },
+  summary: { controller: null, seq: 0 },
+  analytics: { controller: null, seq: 0 },
+  transactions: { controller: null, seq: 0 },
+  'quant-dna': { controller: null, seq: 0 }
+};
+
+function startChannelRequest(channel) {
+  const slot = _reqChannels[channel] || (_reqChannels[channel] = { controller: null, seq: 0 });
+  if (slot.controller) {
+    try { slot.controller.abort(); } catch (e) {}
+  }
+  const controller = new AbortController();
+  const seq = ++slot.seq;
+  slot.controller = controller;
+  return {
+    signal: controller.signal,
+    seq,
+    isCurrent: () => slot.seq === seq
+  };
+}
+
+function abortChannel(channel) {
+  const slot = _reqChannels[channel];
+  if (!slot) return;
+  slot.seq += 1;
+  if (slot.controller) {
+    try { slot.controller.abort(); } catch (e) {}
+    slot.controller = null;
+  }
+}
+
+function isAbortError(err) {
+  return Boolean(err && (err.name === 'AbortError' || err.code === 20));
+}
+
+function fmtNum(val, digits = 2, fallback = '—') {
+  if (val === null || val === undefined || val === '') return fallback;
+  const n = Number(val);
+  return Number.isFinite(n) ? n.toFixed(digits) : fallback;
+}
+
+async function fetchJSON(url, options = {}) {
+  const res = await fetch(url, options);
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  let data = null;
+  let isJson = contentType.includes('application/json');
+
+  if (isJson) {
+    try {
+      data = await res.json();
+    } catch (parseErr) {
+      const err = new Error(`HTTP ${res.status}: Invalid JSON response`);
+      err.status = res.status;
+      throw err;
+    }
+  } else {
+    let text = '';
+    try { text = await res.text(); } catch (e) {}
+    const err = new Error(`HTTP ${res.status}${res.statusText ? ' ' + res.statusText : ''}: ${text ? text.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) : 'Unexpected non-JSON response'}`);
+    err.status = res.status;
+    throw err;
+  }
+
+  if (!res.ok) {
+    const msg = (data && typeof data === 'object' && data.error) ? data.error : `HTTP ${res.status}${res.statusText ? ' ' + res.statusText : ''}`;
+    const err = new Error(msg);
+    err.status = res.status;
+    err.data = data;
+    throw err;
+  }
+  return data;
+}
+
+function getAdminToken() {
+  try { return (localStorage.getItem(ADMIN_TOKEN_STORAGE_KEY) || '').trim(); } catch (e) { return ''; }
+}
+
+function setAdminToken(token) {
+  const clean = String(token || '').trim();
+  try {
+    if (clean) localStorage.setItem(ADMIN_TOKEN_STORAGE_KEY, clean);
+    else localStorage.removeItem(ADMIN_TOKEN_STORAGE_KEY);
+  } catch (e) {}
+  updateAdminAuthUI(portfolioState.authEnabled);
+}
+
+function clearAdminToken() {
+  setAdminToken('');
+}
+
+function updateAdminAuthUI(authEnabled) {
+  if (typeof authEnabled === 'boolean') {
+    portfolioState.authEnabled = authEnabled;
+  }
+  const btn = document.getElementById('pf-admin-token-btn');
+  const icon = document.getElementById('pf-admin-token-icon');
+  if (!btn) return;
+  const show = Boolean(portfolioState.authEnabled);
+  btn.classList.toggle('hidden', !show);
+  btn.classList.toggle('inline-flex', show);
+  if (icon) {
+    const hasTok = Boolean(getAdminToken());
+    icon.textContent = hasTok ? 'lock_open' : 'lock';
+    icon.className = hasTok ? 'material-symbols-outlined text-[16px] text-secondary' : 'material-symbols-outlined text-[16px] text-amber-500';
+  }
+}
+
+let _adminModalResolve = null;
+
+function openAdminTokenModal({ manage = false, errorMsg = '' } = {}) {
+  const modal = document.getElementById('admin-token-modal');
+  const dialog = document.getElementById('admin-token-dialog');
+  const input = document.getElementById('admin-token-input');
+  const errEl = document.getElementById('admin-token-error');
+  const clearBtn = document.getElementById('admin-token-clear-btn');
+  if (!modal || !dialog || !input) return Promise.resolve(null);
+
+  input.value = manage ? getAdminToken() : '';
+  if (errEl) {
+    if (errorMsg) {
+      errEl.textContent = errorMsg;
+      errEl.classList.remove('hidden');
+    } else {
+      errEl.textContent = '';
+      errEl.classList.add('hidden');
+    }
+  }
+  if (clearBtn) {
+    clearBtn.classList.toggle('hidden', !getAdminToken());
+  }
+
+  modal.classList.remove('hidden');
+  modal.classList.add('flex');
+  requestAnimationFrame(() => {
+    modal.classList.remove('opacity-0');
+    dialog.classList.remove('scale-95');
+    input.focus();
+  });
+
+  if (manage) return Promise.resolve(null);
+  return new Promise(resolve => {
+    if (_adminModalResolve) _adminModalResolve(null);
+    _adminModalResolve = resolve;
+  });
+}
+
+function closeAdminTokenModal(resultToken = null) {
+  const modal = document.getElementById('admin-token-modal');
+  const dialog = document.getElementById('admin-token-dialog');
+  if (modal && dialog) {
+    modal.classList.add('opacity-0');
+    dialog.classList.add('scale-95');
+    setTimeout(() => {
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }, 200);
+  }
+  if (_adminModalResolve) {
+    const fn = _adminModalResolve;
+    _adminModalResolve = null;
+    fn(resultToken);
+  }
+}
+
+async function fetchAdminMutation(url, bodyObj) {
+  const sendOnce = async (token) => {
+    const headers = { 'Content-Type': 'application/json' };
+    if (token) headers['X-Admin-Token'] = token;
+    return fetchJSON(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(bodyObj)
+    });
+  };
+
+  const currentTok = getAdminToken();
+  try {
+    return await sendOnce(currentTok);
+  } catch (err) {
+    if (err.status === 401 && err.data && err.data.auth_required === true) {
+      updateAdminAuthUI(true);
+      const entered = await openAdminTokenModal({
+        manage: false,
+        errorMsg: currentTok ? t('err_admin_token_invalid') : ''
+      });
+      if (!entered) {
+        throw new Error(t('err_admin_token_required'));
+      }
+      setAdminToken(entered);
+      try {
+        return await sendOnce(entered);
+      } catch (retryErr) {
+        if (retryErr.status === 401 && retryErr.data && retryErr.data.auth_required === true) {
+          clearAdminToken();
+          throw new Error(t('err_admin_token_rejected'));
+        }
+        throw retryErr;
+      }
+    }
+    throw err;
+  }
+}
+
+async function checkAuthStatus() {
+  try {
+    const info = await fetchJSON('/healthz');
+    if (info && typeof info.auth_enabled === 'boolean') {
+      updateAdminAuthUI(info.auth_enabled);
+    }
+  } catch (e) {}
+}
+
+(function bindAdminTokenModal() {
+  const form = document.getElementById('admin-token-form');
+  const modal = document.getElementById('admin-token-modal');
+  const cancelBtn = document.getElementById('admin-token-cancel-btn');
+  const clearBtn = document.getElementById('admin-token-clear-btn');
+  const input = document.getElementById('admin-token-input');
+  const errEl = document.getElementById('admin-token-error');
+
+  if (modal) {
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) closeAdminTokenModal(null);
+    });
+  }
+  if (cancelBtn) {
+    cancelBtn.addEventListener('click', () => closeAdminTokenModal(null));
+  }
+  if (clearBtn) {
+    clearBtn.addEventListener('click', () => {
+      clearAdminToken();
+      showToast(t('msg_admin_token_cleared'), 'info');
+      closeAdminTokenModal(null);
+    });
+  }
+  if (form) {
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const val = (input?.value || '').trim();
+      if (!val) {
+        if (errEl) {
+          errEl.textContent = t('err_admin_token_required');
+          errEl.classList.remove('hidden');
+        }
+        return;
+      }
+      if (_adminModalResolve) {
+        closeAdminTokenModal(val);
+      } else {
+        setAdminToken(val);
+        showToast(t('msg_admin_token_saved'), 'success');
+        closeAdminTokenModal(null);
+      }
+    });
+  }
+})();
 
 // ── Global Toast Notification System, Confirmation Modal & Skeletons ────────
 function showToast(message, type = 'info') {
@@ -1480,6 +1789,10 @@ document.addEventListener('keydown', (e) => {
     if (confirmModal && !confirmModal.classList.contains('hidden')) {
       closeConfirmModal();
     }
+    const adminModal = document.getElementById('admin-token-modal');
+    if (adminModal && !adminModal.classList.contains('hidden')) {
+      closeAdminTokenModal(null);
+    }
   }
 });
 
@@ -1519,13 +1832,18 @@ let selectedSectors = [];
   const dropdown = document.getElementById('sector-dropdown');
   if (!dropdown) return;
   SECTORS.forEach(sec => {
+    const safeSec = escapeHTML(sec);
     const item = document.createElement('label');
     item.className = 'flex items-center gap-2 px-2 py-1 hover:bg-surface-bright/20 rounded cursor-pointer text-xs text-on-surface select-none';
     item.innerHTML = `
-      <input type="checkbox" value="${sec}" onchange="onSectorChange(this)" class="rounded border-outline-variant bg-surface-container text-primary focus:ring-primary w-3.5 h-3.5" />
-      <span>${sec}</span>
+      <input type="checkbox" value="${safeSec}" data-sector-checkbox="1" class="rounded border-outline-variant bg-surface-container text-primary focus:ring-primary w-3.5 h-3.5" />
+      <span>${safeSec}</span>
     `;
     dropdown.appendChild(item);
+  });
+  dropdown.addEventListener('change', (e) => {
+    const cb = e.target.closest('input[data-sector-checkbox]');
+    if (cb) onSectorChange(cb);
   });
 })();
 
@@ -1570,18 +1888,6 @@ function parseMarketCapInput(id) {
   raw = raw.replace(/[\$\u20AA\s\u200E\u200F]/g, '');
   if (raw === '') return null;
 
-  // Replace comma with dot if comma is used as decimal separator (e.g. "2,5" or "0,5" or "10,5B")
-  if (raw.includes(',') && !raw.includes('.')) {
-    const parts = raw.split(',');
-    if (parts.length === 2 && (parts[1].length !== 3 || /[a-zA-Z]/.test(parts[1]))) {
-      raw = parts[0] + '.' + parts[1];
-    } else {
-      raw = raw.replace(/,/g, '');
-    }
-  } else {
-    raw = raw.replace(/,/g, '');
-  }
-
   let mult = 1e9;
   let numStr = raw;
   if (/[tT]$/.test(raw)) { mult = 1e12; numStr = raw.slice(0, -1); }
@@ -1589,14 +1895,45 @@ function parseMarketCapInput(id) {
   else if (/[mM]$/.test(raw)) { mult = 1e6; numStr = raw.slice(0, -1); }
   else if (/[kK]$/.test(raw)) { mult = 1e3; numStr = raw.slice(0, -1); }
 
-  const val = parseFloat(numStr);
-  if (isNaN(val) || val < 0) return NaN;
-  // If user typed raw dollars (e.g. 10000000000 instead of 10), treat as raw dollars
-  if (mult === 1e9 && val >= 1e6) return val;
+  if (!numStr) return NaN;
+
+  // Disambiguate European/US decimal vs thousands separators without the 3-decimal comma trap
+  const hasComma = numStr.includes(',');
+  const hasDot = numStr.includes('.');
+  if (hasComma && hasDot) {
+    const lastComma = numStr.lastIndexOf(',');
+    const lastDot = numStr.lastIndexOf('.');
+    if (lastComma > lastDot) {
+      // e.g. "1.000,5" -> "1000.5"
+      numStr = numStr.replace(/\./g, '').replace(',', '.');
+    } else {
+      // e.g. "1,000.5" -> "1000.5"
+      numStr = numStr.replace(/,/g, '');
+    }
+  } else if (hasComma) {
+    const parts = numStr.split(',');
+    if (parts.length === 2) {
+      // Always treat single comma as decimal separator (e.g. "0,500" -> "0.500", "2,5" -> "2.5")
+      numStr = parts[0] + '.' + parts[1];
+    } else {
+      // Multiple commas denote thousands grouping (e.g. "1,000,000")
+      numStr = numStr.replace(/,/g, '');
+    }
+  } else if (hasDot) {
+    const parts = numStr.split('.');
+    if (parts.length > 2) {
+      numStr = numStr.replace(/\./g, '');
+    }
+  }
+
+  if (!/^\d+(?:\.\d+)?$/.test(numStr)) return NaN;
+  const val = Number(numStr);
+  if (!Number.isFinite(val) || val < 0) return NaN;
+  // Bare numbers always use $B (matching the ($B) label) — no 1e6 cliff discontinuity
   return val * mult;
 }
 
-// Auto recalculate on Enter, input debounce, or change in Market Cap filters (immediate binding, no dead DOMContentLoaded wrapper)
+// Auto recalculate on Enter, input debounce, or change in Market Cap filters (no truncated client re-filter)
 (function setupMarketCapListeners() {
   ['min-market-cap', 'max-market-cap'].forEach(id => {
     const el = document.getElementById(id);
@@ -1609,7 +1946,8 @@ function parseMarketCapInput(id) {
       }
     });
     el.addEventListener('input', () => {
-      renderLeaderboard();
+      abortChannel('calculate');
+      abortChannel('backtest');
       if (_capDebounceTimer) clearTimeout(_capDebounceTimer);
       _capDebounceTimer = setTimeout(() => {
         calculateScores();
@@ -1685,17 +2023,22 @@ function toggleSlidersDrawer() {
     wrap.innerHTML = `
       <div class="flex justify-between items-center mb-1">
         <div class="flex items-center gap-1.5">
-          <span class="material-symbols-outlined text-outline" style="font-size:14px">${ind.icon}</span>
-          <span class="text-body-md text-on-surface" data-ind-col="${ind.col}">${ind.label}</span>
-          <span class="info-tooltip" data-term="${ind.col}" tabindex="0">i</span>
+          <span class="material-symbols-outlined text-outline" style="font-size:14px">${escapeHTML(ind.icon)}</span>
+          <span class="text-body-md text-on-surface" data-ind-col="${escapeHTML(ind.col)}">${escapeHTML(ind.label)}</span>
+          <span class="info-tooltip" data-term="${escapeHTML(ind.col)}" tabindex="0">i</span>
         </div>
-        <span class="text-data-display text-primary text-[13px] font-bold tabular-nums num-ltr" id="val-${ind.id}">0</span>
+        <span class="text-data-display text-primary text-[13px] font-bold tabular-nums num-ltr" id="val-${escapeHTML(ind.id)}">0</span>
       </div>
-      <input type="range" id="${ind.id}" min="0" max="100" value="0"
-        class="w-full focus:outline-none"
-        oninput="onSliderInput('${ind.id}',this.value,${i})"/>
+      <input type="range" id="${escapeHTML(ind.id)}" min="0" max="100" value="0"
+        data-slider-id="${escapeHTML(ind.id)}" data-slider-idx="${i}"
+        class="w-full focus:outline-none"/>
     `;
     container.appendChild(wrap);
+  });
+  container.addEventListener('input', (e) => {
+    const sl = e.target.closest('input[data-slider-id]');
+    if (!sl) return;
+    onSliderInput(sl.getAttribute('data-slider-id'), sl.value, Number(sl.getAttribute('data-slider-idx')));
   });
 })();
 
@@ -1703,6 +2046,8 @@ function toggleSlidersDrawer() {
 function onSliderInput(id, val, idx) {
   document.getElementById('val-' + id).textContent = val;
   updateTrack(id, val);
+  abortChannel('calculate');
+  abortChannel('backtest');
   if (activeProfile !== null) {
     userTouchedSlider = true;
     setActiveProfile(null);
@@ -1783,9 +2128,9 @@ function buildAccordion(item) {
     const bg  = scoreBg(sc);
     return `
       <div style="background:${bg};border:1px solid var(--aq-outline-variant)" class="p-3 rounded-xl flex flex-col gap-1">
-        <span class="text-on-surface-variant" style="font-size:10px;letter-spacing:.06em;font-weight:700;text-transform:uppercase">${meta.label}</span>
+        <span class="text-on-surface-variant" style="font-size:10px;letter-spacing:.06em;font-weight:700;text-transform:uppercase">${escapeHTML(meta.label)}</span>
         <div class="flex items-baseline justify-between mt-0.5">
-          <span class="font-data-display text-data-display text-on-surface num-ltr" style="font-size:13px">${rawStr}</span>
+          <span class="font-data-display text-data-display text-on-surface num-ltr" style="font-size:13px">${escapeHTML(rawStr)}</span>
           <span class="num-ltr" style="font-size:11px;font-weight:700;font-family:'JetBrains Mono',monospace;color:${c}">${pct}/100</span>
         </div>
         <div class="bg-surface-container-high" style="height:3px;border-radius:2px;margin-top:2px">
@@ -1819,14 +2164,9 @@ function renderLeaderboard() {
   const chipColor = (activeProfile && PROFILES[activeProfile])
     ? PROFILES[activeProfile].color : '#94A3B8';
 
-  const minCapFilter = parseMarketCapInput('min-market-cap');
-  const maxCapFilter = parseMarketCapInput('max-market-cap');
   const filteredResults = (currentResults || []).filter(item => {
-    const mc = parseFloat(item.marketCap || 0);
-    if (minCapFilter !== null && !isNaN(minCapFilter) && mc < minCapFilter) return false;
-    if (maxCapFilter !== null && !isNaN(maxCapFilter) && (mc <= 0 || mc > maxCapFilter)) return false;
-    if (selectedSectors && selectedSectors.length > 0 && item.sector && !selectedSectors.includes(item.sector)) return false;
-    return true;
+    const mc = Number(item.marketCap || 0);
+    return Number.isFinite(mc) && mc > 0;
   });
 
   const visibleResults = filteredResults.slice(0, visibleCount);
@@ -1838,7 +2178,7 @@ function renderLeaderboard() {
       <td colspan="4" class="py-10 px-4 text-center text-on-surface-variant">
         <div class="flex flex-col items-center gap-2">
           <span class="material-symbols-outlined text-[28px] text-outline">filter_alt_off</span>
-          <span class="font-semibold">${isHebrew() ? 'לא נמצאו מניות התואמות את תנאי הסינון (שווי שוק / סקטור)' : 'No stocks matched the selected Market Cap / Sector filters'}</span>
+          <span class="font-semibold">${escapeHTML(t('screener_no_matches'))}</span>
         </div>
       </td>`;
     tbody.appendChild(emptyTr);
@@ -1852,7 +2192,7 @@ function renderLeaderboard() {
     // Parent row
     const tr = document.createElement('tr');
     tr.className = `${rowBgClass} border-b border-outline-variant hover:bg-surface-container-high cursor-pointer transition-colors fade-in text-sm`;
-    tr.setAttribute('onclick', `toggleRow('acc-${idx}')`);
+    tr.dataset.accordionId = `acc-${idx}`;
     tr.innerHTML = `
       <td class="py-3.5 px-4 text-center text-data-display text-on-surface-variant tabular-nums num-ltr">${idx+1}</td>
       <td class="py-3.5 px-4 text-start">
@@ -1870,10 +2210,10 @@ function renderLeaderboard() {
         </div>
       </td>
       <td class="py-3.5 px-4 text-center">
-        <span class="text-xs font-bold uppercase tracking-wider px-2.5 py-1 rounded-full" style="color:${chipColor};background:${chipColor}22;border:1px solid ${chipColor}44">${profileLabel}</span>
+        <span class="text-xs font-bold uppercase tracking-wider px-2.5 py-1 rounded-full" style="color:${chipColor};background:${chipColor}22;border:1px solid ${chipColor}44">${escapeHTML(profileLabel)}</span>
       </td>
       <td class="py-3.5 px-4 text-end">
-        <span class="font-bold text-data-display tabular-nums num-ltr" style="color:${scoreColor(sc)};font-size:15px">${item.score}</span>
+        <span class="font-bold text-data-display tabular-nums num-ltr" style="color:${scoreColor(sc)};font-size:15px">${escapeHTML(item.score)}</span>
       </td>`;
     tbody.appendChild(tr);
 
@@ -1895,8 +2235,9 @@ function renderLeaderboard() {
 
   if (filteredResults.length > 0) {
     const visibleNum = Math.min(visibleCount, filteredResults.length);
+    const totalMatched = (latestFilterMeta && latestFilterMeta.stocks_after != null) ? latestFilterMeta.stocks_after : filteredResults.length;
     const filterInfo = (latestFilterMeta && latestFilterMeta.stocks_after != null && latestFilterMeta.stocks_before != null)
-      ? `(${filteredResults.length.toLocaleString()} / ${latestFilterMeta.stocks_before.toLocaleString()} matched filters)`
+      ? `(${Number(totalMatched).toLocaleString()} / ${Number(latestFilterMeta.stocks_before).toLocaleString()} matched filters)`
       : ``;
     countSpan.textContent = `Showing ${visibleNum} of top ${filteredResults.length} stocks ${filterInfo} · Ranked by ${profileLabel} weights`;
     
@@ -1907,24 +2248,40 @@ function renderLeaderboard() {
       if (visibleCount < filteredResults.length) {
         loadMoreBtn.classList.remove('hidden');
         toggleAllBtn.textContent = t('btn_show_all');
-        toggleAllBtn.setAttribute('onclick', 'showAllStocks()');
+        toggleAllBtn.dataset.mode = 'show';
       } else {
         loadMoreBtn.classList.add('hidden');
         toggleAllBtn.textContent = t('btn_hide_all');
-        toggleAllBtn.setAttribute('onclick', 'hideAllStocks()');
+        toggleAllBtn.dataset.mode = 'hide';
       }
     } else {
       paginationControls.classList.add('hidden');
       paginationControls.classList.remove('flex');
     }
   } else {
-    countSpan.textContent = hasCalculatedOnce
-      ? (isHebrew() ? '0 מניות תואמות את הסינון' : '0 stocks matched active filters')
-      : t('no_results_yet');
+    countSpan.textContent = hasCalculatedOnce ? t('screener_zero_matched') : t('no_results_yet');
     paginationControls.classList.add('hidden');
     paginationControls.classList.remove('flex');
   }
 }
+
+(function bindLeaderboardDelegation() {
+  const lb = document.getElementById('leaderboard-body');
+  if (lb) {
+    lb.addEventListener('click', (e) => {
+      const tr = e.target.closest('tr[data-accordion-id]');
+      if (tr) toggleRow(tr.dataset.accordionId);
+    });
+  }
+  const toggleBtn = document.getElementById('toggle-all-btn');
+  if (toggleBtn) {
+    toggleBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      if (toggleBtn.dataset.mode === 'hide') hideAllStocks();
+      else showAllStocks();
+    });
+  }
+})();
 
 function loadMoreStocks() {
   visibleCount += 10;
@@ -1943,6 +2300,7 @@ function hideAllStocks() {
 
 // ── Calculate button & function ──────────────────────────────────────────────
 async function calculateScores() {
+  const req = startChannelRequest('calculate');
   const reqId = ++_calcReqId;
   const btn = document.getElementById('calculate-btn');
   if (btn) {
@@ -1970,9 +2328,10 @@ async function calculateScores() {
       throw new Error("Min Cap ($B) cannot be greater than Max Cap ($B)");
     }
 
-    const res = await fetch('/api/calculate', {
-      method:'POST',
-      headers:{'Content-Type':'application/json'},
+    const data = await fetchJSON('/api/calculate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: req.signal,
       body: JSON.stringify({
         weights,
         strategy: activeProfile || null,
@@ -1981,10 +2340,7 @@ async function calculateScores() {
         max_market_cap
       })
     });
-    if (reqId !== _calcReqId) return;
-    if (!res.ok) { const e = await res.json(); throw new Error(e.error || res.status); }
-    const data = await res.json();
-    if (reqId !== _calcReqId) return;
+    if (!req.isCurrent() || reqId !== _calcReqId) return;
 
     hasCalculatedOnce = true;
     latestFilterMeta = {
@@ -2002,33 +2358,37 @@ async function calculateScores() {
     renderLeaderboard();
 
     const runBtn = document.getElementById('run-backtest-btn');
-    if (currentResults.length > 0) {
+    if (runBtn) {
       runBtn.disabled = false;
       runBtn.classList.remove('opacity-50', 'cursor-not-allowed');
       runBtn.classList.add('cursor-pointer');
-      
-      // Asynchronously trigger Endpoint B for trailing backtest simulation
+    }
+
+    if (currentResults.length > 0) {
+      // Asynchronously trigger Endpoint B for point-in-time backtest simulation
       runPortfolioBacktest();
     } else {
-      runBtn.disabled = true;
-      runBtn.classList.add('opacity-50', 'cursor-not-allowed');
-      runBtn.classList.remove('cursor-pointer');
+      abortChannel('backtest');
       const helperMsg = document.getElementById('backtest-helper-msg');
       const contentDiv = document.getElementById('backtest-content');
-      helperMsg.innerHTML = `
-        <span class="material-symbols-outlined text-[24px] text-outline">info</span>
-        <span>${escapeHTML(t('bt_helper_msg'))}</span>
-      `;
-      helperMsg.classList.remove('hidden');
-      contentDiv.classList.add('hidden');
+      const warnEl = document.getElementById('backtest-warnings');
+      if (warnEl) { warnEl.classList.add('hidden'); warnEl.innerHTML = ''; }
+      if (helperMsg) {
+        helperMsg.innerHTML = `
+          <span class="material-symbols-outlined text-[24px] text-outline">info</span>
+          <span>${escapeHTML(t('bt_helper_msg'))}</span>
+        `;
+        helperMsg.classList.remove('hidden');
+      }
+      if (contentDiv) contentDiv.classList.add('hidden');
     }
 
   } catch (err) {
-    if (reqId !== _calcReqId) return;
+    if (isAbortError(err) || !req.isCurrent() || reqId !== _calcReqId) return;
     showToast('Error: ' + err.message, 'error');
     console.error(err);
   } finally {
-    if (reqId === _calcReqId && btn) {
+    if (req.isCurrent() && reqId === _calcReqId && btn) {
       btn.innerHTML = `<span class="material-symbols-outlined text-[18px]">bolt</span><span data-i18n="btn_calculate_score">${escapeHTML(t('btn_calculate_score'))}</span>`;
       btn.disabled = false;
       btn.classList.remove('opacity-75');
@@ -2056,71 +2416,63 @@ function setBacktestWindow(win) {
     btn3y.className = "whitespace-nowrap px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all text-on-surface-variant hover:text-on-surface";
   }
 
-  if (currentResults && currentResults.length > 0) {
-    runPortfolioBacktest();
-  }
+  runPortfolioBacktest();
 }
 
 async function runPortfolioBacktest() {
+  const req = startChannelRequest('backtest');
   const btn = document.getElementById('run-backtest-btn');
   const helperMsg = document.getElementById('backtest-helper-msg');
   const contentDiv = document.getElementById('backtest-content');
-  
+  const warnEl = document.getElementById('backtest-warnings');
+
   const min_market_cap = parseMarketCapInput('min-market-cap');
   const max_market_cap = parseMarketCapInput('max-market-cap');
 
-  const filtersChanged = !hasCalculatedOnce || !latestFilterMeta ||
-    latestFilterMeta.min_market_cap !== min_market_cap ||
-    latestFilterMeta.max_market_cap !== max_market_cap ||
-    latestFilterMeta.strategy !== (activeProfile || null);
-
-  if (filtersChanged) {
-    if (_capDebounceTimer) clearTimeout(_capDebounceTimer);
-    await calculateScores();
+  if (min_market_cap !== null && isNaN(min_market_cap)) {
+    showToast('Invalid Minimum Market Cap value', 'error');
+    return;
+  }
+  if (max_market_cap !== null && isNaN(max_market_cap)) {
+    showToast('Invalid Maximum Market Cap value', 'error');
+    return;
+  }
+  if (min_market_cap !== null && max_market_cap !== null && min_market_cap > max_market_cap) {
+    showToast('Min Cap ($B) cannot be greater than Max Cap ($B)', 'error');
     return;
   }
 
-  if (!currentResults || currentResults.length === 0) {
-    showToast("No ranked stocks available to backtest.", "error");
-    return;
+  if (btn) {
+    btn.innerHTML = `<span class="w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin inline-block"></span><span>${escapeHTML(t('btn_run_backtest'))}</span>`;
+    btn.disabled = true;
+    btn.classList.add('opacity-75');
   }
 
-  const filteredTickers = (currentResults || []).filter(item => {
-    const mc = parseFloat(item.marketCap || 0);
-    if (min_market_cap !== null && !isNaN(min_market_cap) && mc < min_market_cap) return false;
-    if (max_market_cap !== null && !isNaN(max_market_cap) && (mc <= 0 || mc > max_market_cap)) return false;
-    if (selectedSectors && selectedSectors.length > 0 && item.sector && !selectedSectors.includes(item.sector)) return false;
-    return true;
-  }).map(item => item.ticker);
-
-  const topTickers = (filteredTickers.length > 0 ? filteredTickers : currentResults.map(item => item.ticker)).slice(0, 10);
-  if (topTickers.length === 0) {
-    showToast("No tickers found to run simulation.", "error");
-    return;
+  if (warnEl) {
+    warnEl.classList.add('hidden');
+    warnEl.innerHTML = '';
   }
-
-  btn.innerHTML = `<span class="w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin inline-block"></span><span>${escapeHTML(t('btn_run_backtest'))}</span>`;
-  btn.disabled = true;
-  btn.classList.add('opacity-75');
 
   // Display async loading state on backtest panel
-  helperMsg.classList.remove('hidden');
-  contentDiv.classList.add('hidden');
-  helperMsg.innerHTML = `
-    <div class="flex items-center justify-center gap-3 py-6 text-primary">
-      <span class="w-5 h-5 border-2 border-primary border-t-transparent rounded-full animate-spin"></span>
-      <span class="font-bold text-xs tracking-wide">Simulating trailing portfolio backtest (${backtestWindow})...</span>
-    </div>
-  `;
+  if (helperMsg) {
+    helperMsg.classList.remove('hidden');
+    helperMsg.innerHTML = `
+      <div class="flex items-center justify-center gap-3 py-6 text-primary">
+        <span class="w-5 h-5 border-2 border-primary border-t-transparent rounded-full animate-spin"></span>
+        <span class="font-bold text-xs tracking-wide">${escapeHTML(t('bt_loading_sim'))} (${escapeHTML(backtestWindow)})...</span>
+      </div>
+    `;
+  }
+  if (contentDiv) contentDiv.classList.add('hidden');
 
   const weights = INDICATORS.map(ind => parseInt(document.getElementById(ind.id).value, 10));
 
   try {
-    const res = await fetch('/api/backtest', {
+    const data = await fetchJSON('/api/backtest', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      signal: req.signal,
       body: JSON.stringify({
-        tickers: topTickers,
         time_window: backtestWindow,
         weights: weights,
         strategy: activeProfile || null,
@@ -2129,44 +2481,75 @@ async function runPortfolioBacktest() {
         max_market_cap: max_market_cap
       })
     });
+    if (!req.isCurrent()) return;
 
-    if (!res.ok) {
-      const errData = await res.json();
-      throw new Error(errData.error || res.statusText);
+    if (helperMsg) helperMsg.classList.add('hidden');
+    if (contentDiv) contentDiv.classList.remove('hidden');
+
+    // Render non-empty backend warnings (e.g. EMPTY_QUARTER_CASH, WINDOW_TRUNCATED)
+    const warnings = Array.isArray(data.warnings) ? data.warnings : [];
+    if (warnEl) {
+      if (warnings.length > 0) {
+        warnEl.innerHTML = warnings.map(w => {
+          const code = typeof w === 'object' ? (w.code || 'WARNING') : 'WARNING';
+          const msg = typeof w === 'object' ? (w.message || w.code || '') : String(w);
+          return `<div class="flex items-start gap-2"><span class="material-symbols-outlined text-[15px] mt-0.5 flex-shrink-0">warning</span><span><strong class="font-mono">${escapeHTML(code)}:</strong> ${escapeHTML(msg)}</span></div>`;
+        }).join('');
+        warnEl.classList.remove('hidden');
+      } else {
+        warnEl.classList.add('hidden');
+        warnEl.innerHTML = '';
+      }
     }
 
-    const data = await res.json();
-    
-    helperMsg.classList.add('hidden');
-    contentDiv.classList.remove('hidden');
-
     const metrics = data.metrics || {};
-    document.getElementById('kpi-port-sharpe').textContent = metrics.portfolio_sharpe.toFixed(2);
-    document.getElementById('kpi-spy-sharpe').textContent = metrics.spy_sharpe.toFixed(2);
-    
-    const portDDPercent = (metrics.portfolio_max_drawdown * 100).toFixed(2) + '%';
-    const spyDDPercent = (metrics.spy_max_drawdown * 100).toFixed(2) + '%';
-    document.getElementById('kpi-port-max-dd').textContent = portDDPercent;
-    document.getElementById('kpi-spy-max-dd').textContent = spyDDPercent;
-    
-    const alphaSign = metrics.total_alpha >= 0 ? '+' : '';
-    document.getElementById('kpi-total-alpha').textContent = alphaSign + (metrics.total_alpha * 100).toFixed(2) + '%';
+    document.getElementById('kpi-port-sharpe').textContent = fmtNum(metrics.portfolio_sharpe, 2);
+    document.getElementById('kpi-spy-sharpe').textContent = fmtNum(metrics.spy_sharpe, 2);
+
+    const pDd = Number(metrics.portfolio_max_drawdown);
+    const sDd = Number(metrics.spy_max_drawdown);
+    document.getElementById('kpi-port-max-dd').textContent = (metrics.portfolio_max_drawdown != null && Number.isFinite(pDd)) ? (pDd * 100).toFixed(2) + '%' : '—';
+    document.getElementById('kpi-spy-max-dd').textContent = (metrics.spy_max_drawdown != null && Number.isFinite(sDd)) ? (sDd * 100).toFixed(2) + '%' : '—';
+
+    const alphaRaw = metrics.jensen_alpha ?? metrics.total_alpha;
+    const alphaNum = Number(alphaRaw);
+    if (alphaRaw != null && Number.isFinite(alphaNum)) {
+      const alphaSign = alphaNum >= 0 ? '+' : '';
+      document.getElementById('kpi-total-alpha').textContent = alphaSign + (alphaNum * 100).toFixed(2) + '%';
+    } else {
+      document.getElementById('kpi-total-alpha').textContent = '—';
+    }
+
+    const metaStrip = document.getElementById('backtest-meta-strip');
+    if (metaStrip) {
+      const betaStr = fmtNum(metrics.portfolio_beta, 2);
+      const costStr = metrics.cost_bps != null && Number.isFinite(Number(metrics.cost_bps)) ? `${Number(metrics.cost_bps).toFixed(0)} bps` : '—';
+      const dateStr = (metrics.effective_start_date && metrics.effective_end_date)
+        ? `${metrics.effective_start_date} → ${metrics.effective_end_date}`
+        : '';
+      metaStrip.innerHTML = `<span>${escapeHTML(t('bt_meta_beta'))}: <strong>${escapeHTML(betaStr)}</strong> · ${escapeHTML(t('bt_meta_cost'))}: <strong>${escapeHTML(costStr)}</strong></span><span>${escapeHTML(dateStr)}</span>`;
+    }
 
     renderBacktestChart(data.performance_series);
 
   } catch (err) {
+    if (isAbortError(err) || !req.isCurrent()) return;
     showToast('Backtest Error: ' + err.message, 'error');
     console.error(err);
-    helperMsg.classList.remove('hidden');
-    helperMsg.innerHTML = `
-      <span class="material-symbols-outlined text-[24px] text-error">error</span>
-      <span class="text-error font-bold">Failed to complete simulation: ${escapeHTML(err.message)}</span>
-    `;
-    contentDiv.classList.add('hidden');
+    if (helperMsg) {
+      helperMsg.classList.remove('hidden');
+      helperMsg.innerHTML = `
+        <span class="material-symbols-outlined text-[24px] text-error">error</span>
+        <span class="text-error font-bold">${escapeHTML(t('bt_failed_prefix'))}: ${escapeHTML(err.message)}</span>
+      `;
+    }
+    if (contentDiv) contentDiv.classList.add('hidden');
   } finally {
-    btn.innerHTML = `<span class="material-symbols-outlined text-[15px]">monitoring</span><span data-i18n="btn_run_backtest">${escapeHTML(t('btn_run_backtest'))}</span>`;
-    btn.disabled = false;
-    btn.classList.remove('opacity-75');
+    if (req.isCurrent() && btn) {
+      btn.innerHTML = `<span class="material-symbols-outlined text-[15px]">monitoring</span><span data-i18n="btn_run_backtest">${escapeHTML(t('btn_run_backtest'))}</span>`;
+      btn.disabled = false;
+      btn.classList.remove('opacity-75');
+    }
   }
 }
 
@@ -2337,7 +2720,13 @@ const I18N = {
     bt_key_metrics: 'Key Portfolio Metrics',
     lbl_sharpe_ratio: 'Annualized Sharpe Ratio',
     lbl_max_drawdown: 'Maximum Drawdown',
-    lbl_excess_alpha: 'Total Excess Return (Alpha)',
+    lbl_excess_alpha: "CAPM Jensen's Alpha",
+    bt_loading_sim: 'Simulating point-in-time drifting backtest',
+    bt_failed_prefix: 'Failed to complete simulation',
+    bt_meta_beta: 'Beta',
+    bt_meta_cost: 'Cost',
+    screener_no_matches: 'No stocks matched the selected Market Cap / Sector filters',
+    screener_zero_matched: '0 stocks matched active filters',
     pf_title: 'Portfolio Intelligence & Tax Engine',
     pf_subtitle: 'Multi-currency FIFO tax lot accounting (Part E Section 88), exact TWR vs. XIRR attribution, and cash-flow matched benchmark simulation.',
     btn_open_tx_drawer: '+ Record Transaction / CSV',
@@ -2345,8 +2734,8 @@ const I18N = {
     btn_refresh: 'Refresh',
     confirm_clear_title: 'Clear All Ledger Transactions?',
     confirm_clear_desc: 'This action will permanently remove all recorded trades, dividends, and cash flows from your portfolio ledger.',
-    confirm_seed_title: 'Seed Sample Institutional Ledger?',
-    confirm_seed_desc: 'This will replace your current portfolio ledger with a multi-currency sample dataset (AAPL, MSFT, LUMI.TA) to demonstrate FIFO tax lots and analytics.',
+    confirm_seed_title: 'Replace Ledger with Sample Data?',
+    confirm_seed_desc: 'WARNING: This will permanently overwrite and replace your entire current portfolio ledger with a multi-currency sample dataset (AAPL, MSFT, LUMI.TA).',
     btn_cancel: 'Cancel',
     btn_confirm: 'Confirm',
     kpi_total_nav: 'Total Portfolio NAV',
@@ -2464,7 +2853,61 @@ const I18N = {
     c_ffi_score_prefix: 'C-FFI Score',
     theme_light: 'Light Mode',
     theme_dark: 'Dark Mode',
-    theme_toggle: 'Toggle Theme'
+    theme_toggle: 'Toggle Theme',
+    admin_modal_title: 'Admin Token Required',
+    admin_modal_desc: 'Enter the ALPHAQUANT_ADMIN_TOKEN to modify the portfolio ledger. The token is stored locally in your browser.',
+    admin_token_label: 'Admin Token',
+    admin_token_placeholder: 'Paste X-Admin-Token',
+    btn_admin_token: 'Admin Token',
+    btn_save_token: 'Save & Continue',
+    btn_clear_token: 'Clear Saved Token',
+    err_admin_token_required: 'Admin token is required to modify the ledger.',
+    err_admin_token_invalid: 'Saved token was rejected. Please enter a valid Admin Token.',
+    err_admin_token_rejected: 'Admin token rejected by server (HTTP 401). Saved token cleared.',
+    msg_admin_token_saved: 'Admin token saved locally.',
+    msg_admin_token_cleared: 'Saved admin token cleared.',
+    err_csv_too_large: 'CSV file exceeds the 4.5 MB client upload limit (server cap: 5 MB).',
+    err_invalid_ticker: 'Invalid ticker symbol. Use 1–15 chars starting with A–Z or 0–9 (dots/hyphens allowed).',
+    macro_stale_notice: 'Macro data stale',
+    status_strong: 'Strong',
+    status_neutral: 'Neutral',
+    status_warning: 'Warn',
+    status_etf: 'ETF',
+    status_tase: 'TASE',
+    status_uncovered: 'Uncovered',
+    status_cash: 'Cash',
+    pillar_valuation: 'Valuation',
+    pillar_growth: 'Growth',
+    pillar_quality: 'Quality',
+    pillar_safety_income: 'Safety & Income',
+    pillar_momentum: 'Momentum',
+    holdings_empty_prefix: 'No open equity positions in ledger. Click',
+    holdings_empty_or: 'or',
+    lot_singular: 'lot',
+    lot_plural: 'lots',
+    lot_drawer_title: 'FIFO Tax Lot Breakdown',
+    lot_drawer_subtitle: 'Section 88 Inflationary vs. Real Split',
+    lot_statutory_note: 'Statutory Tax Computation in ILS (₪)',
+    th_lot_id: 'Lot ID',
+    th_buy_date: 'Buy Date',
+    th_open_qty: 'Open Qty',
+    th_buy_price: 'Buy Price',
+    th_base_index_drift: 'Base Index Drift',
+    th_infl_gain_0: 'Inflationary Gain (0%)',
+    th_real_gain_loss: 'Real Gain / Loss (₪)',
+    th_est_real_tax: 'Est. Real Tax (25%)',
+    tlh_opportunities_label: 'TLH Opportunities:',
+    tlh_shield_short: 'Shield',
+    whatif_cf_label: 'What-If Cash Flows →',
+    whatif_sim_nav: 'Sim NAV:',
+    whatif_port_excess: 'Portfolio Excess',
+    whatif_after_tax: 'After-Tax:',
+    dna_radar_portfolio: 'Portfolio DNA',
+    dna_radar_baseline: 'Market Baseline',
+    sector_nav_weight_note: 'of NAV',
+    sector_eq_weight_note: 'of Eq.',
+    vs_mkt_label: 'vs Mkt',
+    mkt_base_label: 'Mkt Base:'
   },
   he: {
     app_title: 'לוח בקרה פיננסי ומודיעין השקעות',
@@ -2511,7 +2954,13 @@ const I18N = {
     bt_key_metrics: 'מדדי סיכון וביצוע מרכזיים',
     lbl_sharpe_ratio: 'מדד שארפ שנתי',
     lbl_max_drawdown: 'ירידה מקסימלית (MDD)',
-    lbl_excess_alpha: 'תשואה עודפת מצטברת (אלפא)',
+    lbl_excess_alpha: 'אלפא של ג׳נסן (CAPM)',
+    bt_loading_sim: 'מריץ סימולציית בק-טסט היסטורית',
+    bt_failed_prefix: 'שגיאה בהשלמת הסימולציה',
+    bt_meta_beta: 'בטא',
+    bt_meta_cost: 'עלות מסחר',
+    screener_no_matches: 'לא נמצאו מניות התואמות את תנאי הסינון (שווי שוק / סקטור)',
+    screener_zero_matched: '0 מניות תואמות את הסינון',
     pf_title: 'מודיעין תיק השקעות ומנוע מס ישראלי',
     pf_subtitle: 'ניהול שכבות מס FIFO דו-מטבעי (חלק ה׳ סעיף 88), ייחוס תשואות TWR מול XIRR וסימולציית השוואת תזרימים.',
     btn_open_tx_drawer: '+ תיעוד עסקה / CSV',
@@ -2519,8 +2968,8 @@ const I18N = {
     btn_refresh: 'רענן נתונים',
     confirm_clear_title: 'לנקות את כל יומן העסקאות?',
     confirm_clear_desc: 'פעולה זו תמחק לצמיתות את כל העסקאות, הדיבידנדים ותנועות המזומן הרשומים בתיק.',
-    confirm_seed_title: 'לטעון תיק השקעות לדוגמה?',
-    confirm_seed_desc: 'פעולה זו תחליף את יומן העסקאות הנוכחי בנתוני דוגמה דו-מטבעיים (AAPL, MSFT, LUMI.TA) להדגמת שכבות מס FIFO וניתוחי תשואה.',
+    confirm_seed_title: 'להחליף את כל יומן העסקאות בנתוני דוגמה?',
+    confirm_seed_desc: 'אזהרה: פעולה זו תדרוס ותחליף לצמיתות את כל יומן העסקאות הנוכחי בתיק דוגמה דו-מטבעי (AAPL, MSFT, LUMI.TA).',
     btn_cancel: 'ביטול',
     btn_confirm: 'אישור',
     kpi_total_nav: 'שווי תיק כולל (NAV)',
@@ -2638,7 +3087,61 @@ const I18N = {
     c_ffi_score_prefix: 'ציון C-FFI',
     theme_light: 'מצב בהיר',
     theme_dark: 'מצב כהה',
-    theme_toggle: 'החלף ערכת נושא'
+    theme_toggle: 'החלף ערכת נושא',
+    admin_modal_title: 'נדרש טוקן מנהל',
+    admin_modal_desc: 'הזן את ALPHAQUANT_ADMIN_TOKEN כדי לעדכן את יומן העסקאות. הטוקן נשמר מקומית בדפדפן שלך.',
+    admin_token_label: 'טוקן מנהל',
+    admin_token_placeholder: 'הדבק X-Admin-Token',
+    btn_admin_token: 'טוקן מנהל',
+    btn_save_token: 'שמור והמשך',
+    btn_clear_token: 'נקה טוקן שמור',
+    err_admin_token_required: 'נדרש טוקן מנהל לביצוע שינויים ביומן התיק.',
+    err_admin_token_invalid: 'הטוקן השמור נדחה. נא להזין טוקן מנהל תקין.',
+    err_admin_token_rejected: 'טוקן המנהל נדחה על ידי השרת (HTTP 401). הטוקן השמור הוסר.',
+    msg_admin_token_saved: 'טוקן המנהל נשמר מקומית.',
+    msg_admin_token_cleared: 'טוקן המנהל השמור הוסר.',
+    err_csv_too_large: 'קובץ ה-CSV חורג ממגבלת ההעלאה בצד הלקוח (4.5 MB; תקרת השרת: 5 MB).',
+    err_invalid_ticker: 'סימול לא תקין. השתמש ב-1 עד 15 תווים המתחילים באות לועזית או ספרה (מותר נקודה/מקף).',
+    macro_stale_notice: 'נתוני מאקרו לא מעודכנים',
+    status_strong: 'חזק',
+    status_neutral: 'ניטרלי',
+    status_warning: 'אזהרה',
+    status_etf: 'תעודת סל',
+    status_tase: 'ת״א',
+    status_uncovered: 'ללא כיסוי',
+    status_cash: 'מזומן',
+    pillar_valuation: 'תמחור',
+    pillar_growth: 'צמיחה',
+    pillar_quality: 'איכות',
+    pillar_safety_income: 'יציבות והכנסה',
+    pillar_momentum: 'מומנטום',
+    holdings_empty_prefix: 'אין אחזקות פתוחות ביומן. לחץ על',
+    holdings_empty_or: 'או',
+    lot_singular: 'שכבה',
+    lot_plural: 'שכבות',
+    lot_drawer_title: 'פירוט שכבות מס FIFO',
+    lot_drawer_subtitle: 'פיצול אינפלציוני מול ריאלי (סעיף 88)',
+    lot_statutory_note: 'חישוב מס סטטוטורי בשקלים (₪)',
+    th_lot_id: 'מזהה שכבה',
+    th_buy_date: 'תאריך קנייה',
+    th_open_qty: 'כמות פתוחה',
+    th_buy_price: 'מחיר קנייה',
+    th_base_index_drift: 'שינוי מדד בסיס',
+    th_infl_gain_0: 'רווח אינפלציוני (0%)',
+    th_real_gain_loss: 'רווח / הפסד ריאלי (₪)',
+    th_est_real_tax: 'אומדן מס ריאלי (25%)',
+    tlh_opportunities_label: 'הזדמנויות קיזוז (TLH):',
+    tlh_shield_short: 'מגן מס',
+    whatif_cf_label: 'תזרימי What-If ←',
+    whatif_sim_nav: 'שווי סימולציה:',
+    whatif_port_excess: 'עודף התיק',
+    whatif_after_tax: 'אחרי מס:',
+    dna_radar_portfolio: 'DNA תיק',
+    dna_radar_baseline: 'בסיס שוק',
+    sector_nav_weight_note: 'מ-NAV',
+    sector_eq_weight_note: 'ממניות',
+    vs_mkt_label: 'מול שוק',
+    mkt_base_label: 'בסיס שוק:'
   }
 };
 
@@ -2682,21 +3185,21 @@ const TOOLTIPS = {
     'Safety & Income': 'Factor Pillar combining Net Debt/EBITDA, Shareholder Yield, Dividend Safety, Payout Ratio, and Beta for balance-sheet resilience.',
     'Momentum': 'Factor Pillar combining 14-day RSI, Price vs. 200-day SMA, and 1-Year Relative Strength vs. SPY.',
     // 16 Individual Indicators
-    'TrailingPE': 'Price-to-Trailing-12M-Earnings ratio (sector-neutral inverted sigmoid; lower multiple scores higher).',
-    'EV_EBITDA': 'Enterprise Value to EBITDA multiple accounting for debt and cash (lower multiple scores higher).',
-    'FCFYield': 'Free Cash Flow divided by Market Capitalization (higher cash yield scores higher).',
-    'RevenueGrowth': 'Year-over-Year top-line revenue growth rate normalized within GICS sector.',
-    'EPSGrowth': 'Year-over-Year diluted Earnings Per Share growth rate.',
+    'TrailingPE': 'Price-to-Trailing-12M-Earnings ratio (monotonic sector-neutral inverted sigmoid; lower positive multiple scores higher; negative/missing earnings penalized).',
+    'EV_EBITDA': 'Enterprise Value to EBITDA multiple accounting for debt and cash (monotonic inverted sigmoid; lower positive multiple scores higher).',
+    'FCFYield': 'Free Cash Flow divided by Market Capitalization (monotonic sector-neutral sigmoid; higher cash yield scores higher).',
+    'RevenueGrowth': 'Year-over-Year top-line revenue growth rate normalized within GICS sector (monotonic sigmoid; higher = better).',
+    'EPSGrowth': 'Year-over-Year diluted Earnings Per Share growth rate (monotonic sigmoid; higher = better).',
     'GrossMargin': 'Gross profit as a percentage of total revenue, measuring direct pricing power.',
     'OperatingMargin': 'Operating income (EBIT) as a percentage of revenue, measuring operational leverage.',
-    'ROIC': 'Return on Invested Capital (ROA proxy), measuring profit generated per unit of capital deployed.',
-    'NetDebt_EBITDA': 'Net Debt divided by EBITDA leverage ratio (lower leverage scores higher; >5.0x triggers knock-out penalty).',
-    'ShareholderYield': 'Combined cash yield from dividends, net share repurchases, and net debt paydown.',
-    'FiveYDivGrowth': '5-year dividend growth & sustainability proxy.',
-    'PayoutRatio': 'Percentage of net earnings paid as dividends (Goldilocks bell-curve centered around sustainable 35%–50% payout).',
-    'RSI': 'Wilder’s 14-day Relative Strength Index (Goldilocks bell-curve rewarding healthy 50–65 trend without extreme overbought >80 risk).',
-    'PriceVs200SMA': 'Current share price divided by its 200-day simple moving average (>1.0 indicates long-term uptrend).',
-    'RelativeStrength': '1-year trailing stock return minus 1-year SPY benchmark return (positive values indicate market outperformance).'
+    'ROIC': 'Return on Invested Capital (NOPAT / Invested Capital), measuring operating profit generated per unit of invested debt and equity capital.',
+    'NetDebt_EBITDA': 'Net Debt divided by EBITDA leverage ratio (monotonic inverted sigmoid; net cash positions rewarded; >15.0x triggers insolvency knock-out gate).',
+    'ShareholderYield': 'Combined cash yield from dividends, net share repurchases, and net debt paydown (monotonic sigmoid; higher = better).',
+    'FiveYDivGrowth': '3–5Y annualized Dividend Per Share (DPS) compound annual growth rate (CAGR).',
+    'PayoutRatio': 'Percentage of net earnings paid as dividends (Goldilocks bell curve centered on sustainable 35%–70% payout).',
+    'RSI': "Wilder’s 14-day exponentially weighted (EWM) Relative Strength Index (Goldilocks bell curve rewarding 45–60 healthy momentum while penalizing extremes).",
+    'PriceVs200SMA': 'Current share price divided by its 200-day simple moving average (monotonic sigmoid; higher = stronger uptrend; Momentum knockout requires > 1.0).',
+    'RelativeStrength': '1-year trailing stock return minus 1-year SPY benchmark return (monotonic sigmoid; positive values indicate market outperformance).'
   },
   he: {
     // Portfolio & Return Metrics
@@ -2736,21 +3239,21 @@ const TOOLTIPS = {
     'Safety & Income': 'עמוד תווך יציבות והכנסה — משלב יחס חוב נטו ל-EBITDA, תשואת בעלי מניות, יציבות דיבידנד, יחס חלוקה ובטא.',
     'Momentum': 'עמוד תווך מומנטום טכני — משלב מדד עוצמה יחסית (RSI), מחיר מול ממוצע נע 200 יום, ועוצמה יחסית מול SPY.',
     // 16 Individual Indicators
-    'TrailingPE': 'מכפיל רווח היסטורי (P/E ל-12 חודשים אחרונים) מנורמל סקטוריאלית — מכפיל נמוך יותר מזכה בציון גבוה יותר.',
-    'EV_EBITDA': 'שווי פעילות (Enterprise Value) חלקי EBITDA — מתחשב בחוב ובמזומן (מכפיל נמוך יותר = תמחור זול יותר).',
-    'FCFYield': 'תשואת תזרים מזומנים חופשי (Free Cash Flow חלקי שווי שוק) — גבוה יותר מעיד על ייצור מזומנים חזק.',
-    'RevenueGrowth': 'קצב צמיחת ההכנסות השנתי (YoY) בהשוואה לחברות באותו סקטור.',
-    'EPSGrowth': 'קצב צמיחת הרווח המדולל למניה (YoY EPS Growth).',
+    'TrailingPE': 'מכפיל רווח היסטורי ל-12 חודשים (סיגמואיד מונוטוני הפוך מנורמל סקטוריאלית — מכפיל חיובי נמוך יותר מזכה בציון גבוה יותר).',
+    'EV_EBITDA': 'שווי פעילות (Enterprise Value) חלקי EBITDA (סיגמואיד מונוטוני הפוך — מכפיל חיובי נמוך יותר = תמחור אטרקטיבי יותר).',
+    'FCFYield': 'תשואת תזרים מזומנים חופשי (Free Cash Flow חלקי שווי שוק) — סיגמואיד מונוטוני, גבוה יותר = טוב יותר.',
+    'RevenueGrowth': 'קצב צמיחת ההכנסות השנתי (YoY) בהשוואה לחברות באותו סקטור (סיגמואיד מונוטוני).',
+    'EPSGrowth': 'קצב צמיחת הרווח המדולל למניה (YoY EPS Growth, סיגמואיד מונוטוני).',
     'GrossMargin': 'שיעור הרווח הגולמי מתוך ההכנסות — מודד כוח תמחור ויתרון תחרותי.',
     'OperatingMargin': 'שיעור הרווח התפעולי (EBIT) מתוך ההכנסות — מודד יעילות תפעולית.',
-    'ROIC': 'תשואה על ההון המושקע (אומדן ROA) — מודד כמה רווח מייצרת החברה על כל דולר של נכסים.',
-    'NetDebt_EBITDA': 'חוב פיננסי נטו חלקי EBITDA — מודד רמת מינוף (יחס נמוך = מאזן בטוח יותר; מעל 5.0x מופעל קנס סיכון).',
-    'ShareholderYield': 'תשואת בעלי מניות כוללת — דיבידנדים + רכישה עצמית של מניות (Buybacks) + הקטנת חוב נטו.',
-    'FiveYDivGrowth': 'מדד עקביות וצמיחת דיבידנד לאורך 5 שנים.',
-    'PayoutRatio': 'יחס חלוקת דיבידנד מתוך הרווח הנקי (נרמול פעמון סביב טווח בר-קיימא של 35%–50%).',
-    'RSI': 'מדד עוצמה יחסית ל-14 יום (Wilder RSI) — מתגמל מגמה חיובית מאוזנת (50–65) ומעניש קניית-יתר קיצונית.',
-    'PriceVs200SMA': 'מחיר המניה הנוכחי חלקי ממוצע נע ל-200 ימים (ערך מעל 1.0 מעיד על מגמת עלייה ארוכת טווח).',
-    'RelativeStrength': 'תשואת המניה ב-12 החודשים האחרונים פחות תשואת מדד SPY באותה תקופה.'
+    'ROIC': 'תשואה על ההון המושקע (NOPAT / Invested Capital) — מודד רווח תפעולי אחרי מס לכל דולר של הון עצמי וחוב מושקע.',
+    'NetDebt_EBITDA': 'חוב פיננסי נטו חלקי EBITDA (סיגמואיד מונוטוני הפוך — יתרת מזומן נטו מתוגמלת; מעל 15.0x מופעל שער סינון חדלות פירעון).',
+    'ShareholderYield': 'תשואת בעלי מניות כוללת — דיבידנדים, רכישה עצמית נטו של מניות והקטנת חוב נטו (סיגמואיד מונוטוני; גבוה יותר = טוב יותר).',
+    'FiveYDivGrowth': 'קצב הצמיחה השנתי הממוצע (CAGR) של הדיבידנד למניה (DPS) על פני 3–5 שנים.',
+    'PayoutRatio': 'יחס חלוקת דיבידנד מתוך הרווח הנקי (נרמול פעמון גאוסיאני סביב טווח בר-קיימא של 35%–70%).',
+    'RSI': 'מדד עוצמה יחסית ל-14 יום לפי Wilder EWM (נרמול פעמון גאוסיאני המתגמל אזור מאוזן של 45–60 ומעניש קיצון).',
+    'PriceVs200SMA': 'מחיר המניה הנוכחי חלקי ממוצע נע ל-200 ימים (סיגמואיד מונוטוני; מעל 1.0 = מגמת עלייה, שער כניסה באסטרטגיית מומנטום).',
+    'RelativeStrength': 'תשואת המניה ב-12 החודשים האחרונים פחות תשואת מדד SPY באותה תקופה (סיגמואיד מונוטוני).'
   }
 };
 
@@ -2774,6 +3277,7 @@ const portfolioState = {
   dna16Open: false,
   lastSummary: null,
   lastAnalytics: null,
+  authEnabled: false,
   initialized: false
 };
 
@@ -2811,14 +3315,15 @@ function setTheme(theme) {
     btnEl.setAttribute('aria-label', label);
   }
 
-  // Re-render active Chart.js instances with updated theme palette
-  if (portfolioState.lastAnalytics) {
-    renderPortfolioChart(portfolioState.lastAnalytics);
-  }
-  if (portfolioState.lastSummary?.quant_dna) {
-    renderPortfolioQuantDNA(portfolioState.lastSummary.quant_dna, portfolioState.viewCurrency);
-  }
-  if (lastBacktestSeries) {
+  // Re-render only currently visible Chart.js instances with updated theme palette
+  if (portfolioState.workspace === 'portfolio') {
+    if (portfolioState.lastAnalytics) {
+      renderPortfolioChart(portfolioState.lastAnalytics);
+    }
+    if (portfolioState.viewTier === 'advanced' && portfolioState.lastSummary?.quant_dna) {
+      renderPortfolioQuantDNA(portfolioState.lastSummary.quant_dna, portfolioState.lastSummary.view_currency || portfolioState.viewCurrency);
+    }
+  } else if (lastBacktestSeries) {
     renderBacktestChart(lastBacktestSeries);
   }
 }
@@ -2839,37 +3344,18 @@ function applyLayoutDirection() {
 
   if (sidebar) {
     sidebar.classList.toggle('hidden', !isScreener);
-    if (isHe) {
-      sidebar.style.left = 'auto';
-      sidebar.style.right = '0px';
-      sidebar.classList.remove('border-r');
-      sidebar.classList.add('border-l');
-    } else {
-      sidebar.style.right = 'auto';
-      sidebar.style.left = '0px';
-      sidebar.classList.remove('border-l');
-      sidebar.classList.add('border-r');
-    }
+    sidebar.style.insetInlineStart = '0px';
+    sidebar.style.insetInlineEnd = 'auto';
   }
 
   if (header) {
-    if (isScreener) {
-      header.style.left = isHe ? '0px' : '288px';
-      header.style.right = isHe ? '288px' : '0px';
-    } else {
-      header.style.left = '0px';
-      header.style.right = '0px';
-    }
+    header.style.insetInlineStart = isScreener ? '288px' : '0px';
+    header.style.insetInlineEnd = '0px';
   }
 
   if (main) {
-    if (isScreener) {
-      main.style.marginLeft = isHe ? '0px' : '288px';
-      main.style.marginRight = isHe ? '288px' : '0px';
-    } else {
-      main.style.marginLeft = '0px';
-      main.style.marginRight = '0px';
-    }
+    main.style.marginInlineStart = isScreener ? '288px' : '0px';
+    main.style.marginInlineEnd = '0px';
   }
 }
 
@@ -2941,7 +3427,7 @@ function setPortfolioViewTier(tier) {
   if (whatIfBanner) whatIfBanner.classList.toggle('hidden', !isAdv && portfolioState.chartMode !== 'WHAT_IF');
   if (riskStrip) riskStrip.classList.toggle('hidden', !isAdv);
 
-  // Re-render / resize Chart.js instances cleanly when switching sub-views
+  // Re-render / resize visible Chart.js instances cleanly when switching sub-views
   requestAnimationFrame(() => {
     if (isAdv) {
       if (portfolioAdvChartInstance) portfolioAdvChartInstance.resize();
@@ -2949,7 +3435,7 @@ function setPortfolioViewTier(tier) {
       if (portfolioSectorChartInstance) portfolioSectorChartInstance.resize();
       if (portfolioState.lastAnalytics) renderPortfolioChart(portfolioState.lastAnalytics);
       if (portfolioState.lastSummary?.quant_dna) {
-        renderPortfolioQuantDNA(portfolioState.lastSummary.quant_dna, portfolioState.viewCurrency);
+        renderPortfolioQuantDNA(portfolioState.lastSummary.quant_dna, portfolioState.lastSummary.view_currency || portfolioState.viewCurrency);
       }
     } else {
       if (portfolioChartInstance) portfolioChartInstance.resize();
@@ -3119,13 +3605,26 @@ function switchWorkspace(mode) {
     }
   }
 
+  if (isScreener) {
+    abortChannel('summary');
+    abortChannel('analytics');
+    abortChannel('transactions');
+    abortChannel('quant-dna');
+  } else {
+    abortChannel('calculate');
+    abortChannel('backtest');
+  }
+
   if (!isScreener && !portfolioState.initialized) {
     portfolioState.initialized = true;
     const txDateInput = document.getElementById('tx-date');
     if (txDateInput && !txDateInput.value) {
-      txDateInput.value = '2025-07-15';
+      txDateInput.value = new Date().toISOString().slice(0, 10);
     }
+    checkAuthStatus();
     refreshPortfolioWorkspace();
+  } else if (!isScreener && portfolioState.lastAnalytics) {
+    requestAnimationFrame(() => renderPortfolioChart(portfolioState.lastAnalytics));
   }
 }
 
@@ -3139,6 +3638,8 @@ function setPortfolioCurrency(ccy) {
       : 'whitespace-nowrap px-3 py-1 rounded-lg text-xs font-bold transition-all text-on-surface-variant hover:text-on-surface';
     if (btn1) btn1.className = cls;
   });
+  abortChannel('summary');
+  abortChannel('analytics');
   refreshPortfolioWorkspace();
 }
 
@@ -3226,17 +3727,28 @@ function renderBenchmarkChips() {
   ['custom-bench-chips', 'custom-bench-chips-adv'].forEach(cId => {
     const customContainer = document.getElementById(cId);
     if (customContainer) {
-      customContainer.innerHTML = customSyms.map(sym => `
-        <button onclick="toggleBenchmark('${sym}')" class="px-2.5 py-1 rounded-full border border-secondary bg-secondary/15 text-secondary font-bold text-xs transition-all num-ltr">
-          ${sym} ✕
-        </button>
-      `).join('');
+      customContainer.innerHTML = customSyms.map(sym => {
+        const safe = escapeHTML(sym);
+        return `<button type="button" data-benchmark-sym="${safe}" class="px-2.5 py-1 rounded-full border border-secondary bg-secondary/15 text-secondary font-bold text-xs transition-all num-ltr">${safe} ✕</button>`;
+      }).join('');
     }
   });
 }
 
+(function bindCustomBenchmarkDelegation() {
+  ['custom-bench-chips', 'custom-bench-chips-adv'].forEach(cId => {
+    const el = document.getElementById(cId);
+    if (!el) return;
+    el.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-benchmark-sym]');
+      if (btn) toggleBenchmark(btn.getAttribute('data-benchmark-sym'));
+    });
+  });
+})();
+
 function toggleBenchmark(sym) {
-  const clean = sym.trim().toUpperCase();
+  const clean = String(sym || '').trim().toUpperCase();
+  if (!clean) return;
   const idx = portfolioState.benchmarks.indexOf(clean);
   if (idx >= 0) {
     portfolioState.benchmarks.splice(idx, 1);
@@ -3255,6 +3767,10 @@ function addCustomBenchmark(source) {
   const input = document.getElementById(inputId);
   if (!input || !input.value.trim()) return;
   const sym = input.value.trim().toUpperCase();
+  if (!TICKER_REGEX.test(sym)) {
+    showToast(t('err_invalid_ticker'), 'error');
+    return;
+  }
   input.value = '';
   if (!portfolioState.benchmarks.includes(sym)) {
     if (portfolioState.benchmarks.length >= 3) {
@@ -3280,14 +3796,20 @@ async function refreshPortfolioWorkspace() {
 }
 
 async function fetchPortfolioSummary() {
+  const req = startChannelRequest('summary');
   renderTableSkeleton('portfolio-holdings-body', 11, 5);
   try {
-    const res = await fetch(`/api/portfolio/summary?view_currency=${encodeURIComponent(portfolioState.viewCurrency)}`);
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Failed to load summary');
+    const data = await fetchJSON(`/api/portfolio/summary?view_currency=${encodeURIComponent(portfolioState.viewCurrency)}`, {
+      signal: req.signal
+    });
+    if (!req.isCurrent()) return;
     portfolioState.lastSummary = data;
+    if (typeof data.auth_enabled === 'boolean') {
+      updateAdminAuthUI(data.auth_enabled);
+    }
     renderPortfolioSummary(data);
   } catch (err) {
+    if (isAbortError(err) || !req.isCurrent()) return;
     console.error('Portfolio summary error:', err);
     showToast('Failed to load portfolio summary: ' + err.message, 'error');
   }
@@ -3309,6 +3831,22 @@ function renderPortfolioSummary(data) {
   const asOfBadge = document.getElementById('pf-as-of-badge');
   if (asOfBadge && data.as_of) {
     asOfBadge.textContent = `${t('as_of_prefix')} ${data.as_of}`;
+  }
+  const staleBadge = document.getElementById('pf-macro-stale-badge');
+  const staleText = document.getElementById('pf-macro-stale-text');
+  if (staleBadge) {
+    const isStale = Boolean(data.macro_freshness && data.macro_freshness.is_stale);
+    staleBadge.classList.toggle('hidden', !isStale);
+    staleBadge.classList.toggle('inline-flex', isStale);
+    if (isStale && staleText) {
+      const days = data.macro_freshness.stale_days;
+      staleText.textContent = (days != null && Number.isFinite(Number(days)))
+        ? `${t('macro_stale_notice')} (${Number(days)}d)`
+        : t('macro_stale_notice');
+      if (data.macro_freshness.warning) {
+        staleBadge.setAttribute('title', String(data.macro_freshness.warning));
+      }
+    }
   }
 
   // Card 1: NAV & Net Liquidation NAV
@@ -3377,9 +3915,9 @@ function renderPortfolioSummary(data) {
   if (tlhStrip) {
     if (tlh.length > 0) {
       const items = tlh.slice(0, 3).map(c =>
-        `<span class="px-2 py-0.5 rounded bg-secondary/10 border border-secondary/30 text-secondary font-mono font-bold num-ltr">${c.ticker}: Shield ${fmtMoney(c.potential_tax_shield_ils, 'ILS')}</span>`
+        `<span class="px-2 py-0.5 rounded bg-secondary/10 border border-secondary/30 text-secondary font-mono font-bold num-ltr">${escapeHTML(c.ticker)}: ${escapeHTML(t('tlh_shield_short'))} ${escapeHTML(fmtMoney(c.immediate_tax_shield_ils ?? c.potential_tax_shield_ils, 'ILS'))}</span>`
       ).join(' ');
-      tlhStrip.innerHTML = `<span class="material-symbols-outlined text-[14px] text-secondary">tips_and_updates</span><span class="font-bold text-on-surface">TLH Opportunities:</span> ${items}`;
+      tlhStrip.innerHTML = `<span class="material-symbols-outlined text-[14px] text-secondary">tips_and_updates</span><span class="font-bold text-on-surface">${escapeHTML(t('tlh_opportunities_label'))}</span> ${items}`;
     } else {
       tlhStrip.innerHTML = `<span class="material-symbols-outlined text-[14px] text-secondary">tips_and_updates</span><span>${escapeHTML(t('tlh_none_detected'))}</span>`;
     }
@@ -3393,18 +3931,32 @@ function renderPortfolioSummary(data) {
   renderTlhSimulator(tlh, tax);
 }
 
-function renderQuantScoreBadge(score, status) {
-  if (status === 'ETF_TASE' || score === null || score === undefined) {
-    return `<span class="px-2 py-0.5 rounded bg-surface-container-high border border-outline-variant text-[10px] font-mono text-on-surface-variant num-ltr">ETF / TASE</span>`;
+function renderQuantScoreBadge(score, status, assetClass) {
+  const st = String(status || '').toUpperCase();
+  const ac = String(assetClass || '').toUpperCase();
+  if (st === 'CASH' || ac === 'CASH') {
+    return `<span class="px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-[10px] font-bold text-emerald-600 dark:text-emerald-300 uppercase tracking-wide">${escapeHTML(t('status_cash'))}</span>`;
+  }
+  if (st === 'ETF' || ac === 'ETF') {
+    return `<span class="px-2 py-0.5 rounded bg-primary/10 border border-primary/30 text-[10px] font-bold text-primary uppercase tracking-wide">${escapeHTML(t('status_etf'))}</span>`;
+  }
+  if (st === 'TASE_EQUITY' || ac === 'TASE_EQUITY') {
+    return `<span class="px-2 py-0.5 rounded bg-indigo-500/10 border border-indigo-500/30 text-[10px] font-bold text-indigo-600 dark:text-indigo-300 uppercase tracking-wide">${escapeHTML(t('status_tase'))}</span>`;
+  }
+  if (st === 'UNCOVERED_EQUITY' || ac === 'UNCOVERED_EQUITY') {
+    return `<span class="px-2 py-0.5 rounded bg-surface-container-high border border-outline-variant text-[10px] font-bold text-on-surface-variant uppercase tracking-wide">${escapeHTML(t('status_uncovered'))}</span>`;
+  }
+  if (st === 'ETF_TASE' || score === null || score === undefined || !Number.isFinite(Number(score))) {
+    return `<span class="px-2 py-0.5 rounded bg-surface-container-high border border-outline-variant text-[10px] font-mono text-on-surface-variant num-ltr">${escapeHTML(t('status_uncovered'))}</span>`;
   }
   const s = Number(score);
-  if (s >= 70.0) {
-    return `<span class="px-2 py-0.5 rounded bg-secondary/15 border border-secondary/40 text-secondary font-mono font-bold text-xs num-ltr">${s.toFixed(1)} · Strong</span>`;
+  if (st === 'STRONG' || s >= 70.0) {
+    return `<span class="px-2 py-0.5 rounded bg-secondary/15 border border-secondary/40 text-secondary font-mono font-bold text-xs num-ltr">${s.toFixed(1)} · ${escapeHTML(t('status_strong'))}</span>`;
   }
-  if (s >= 45.0) {
-    return `<span class="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-600 dark:text-amber-300 font-mono font-bold text-xs num-ltr">${s.toFixed(1)} · Neutral</span>`;
+  if (st === 'NEUTRAL' || s >= 45.0) {
+    return `<span class="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-600 dark:text-amber-300 font-mono font-bold text-xs num-ltr">${s.toFixed(1)} · ${escapeHTML(t('status_neutral'))}</span>`;
   }
-  return `<span class="px-2 py-0.5 rounded bg-tertiary/15 border border-tertiary/40 text-tertiary font-mono font-bold text-xs num-ltr">${s.toFixed(1)} · Warn</span>`;
+  return `<span class="px-2 py-0.5 rounded bg-tertiary/15 border border-tertiary/40 text-tertiary font-mono font-bold text-xs num-ltr">${s.toFixed(1)} · ${escapeHTML(t('status_warning'))}</span>`;
 }
 
 function renderHoldingsTable(positions, allLots, ccy) {
@@ -3415,7 +3967,7 @@ function renderHoldingsTable(positions, allLots, ccy) {
 
   if (!positions.length) {
     tbody.innerHTML = `<tr><td colspan="11" class="px-4 py-10 text-center text-on-surface-variant text-xs">
-      No open equity positions in ledger. Click <strong class="text-secondary">${escapeHTML(t('btn_seed_demo'))}</strong> or <strong class="text-primary">${escapeHTML(t('btn_open_tx_drawer'))}</strong>.
+      ${escapeHTML(t('holdings_empty_prefix'))} <strong class="text-secondary">${escapeHTML(t('btn_seed_demo'))}</strong> ${escapeHTML(t('holdings_empty_or'))} <strong class="text-primary">${escapeHTML(t('btn_open_tx_drawer'))}</strong>.
     </td></tr>`;
     return;
   }
@@ -3436,55 +3988,62 @@ function renderHoldingsTable(positions, allLots, ccy) {
     const netColor = colorClassForVal(netVal);
     const tickerLots = lotsByTicker[p.ticker] || [];
     const sectorLabel = p.sector || 'Unclassified';
+    const safeTicker = escapeHTML(p.ticker);
+    const safeSector = escapeHTML(sectorLabel);
+    const safeCcy = escapeHTML(nativeCcy);
+    const weightNav = Number(p.weight_nav_pct ?? p.weight_pct ?? 0);
+    const weightEq = Number(p.weight_equity_pct ?? 0);
+    const weightTitle = `${weightNav.toFixed(2)}% ${t('sector_nav_weight_note')} · ${weightEq.toFixed(2)}% ${t('sector_eq_weight_note')}`;
+    const lotWord = tickerLots.length === 1 ? t('lot_singular') : t('lot_plural');
 
     html += `
-      <tr onclick="togglePositionLots('${p.ticker}')" class="border-b border-outline-variant hover:bg-surface-container-high/60 cursor-pointer transition-colors text-sm">
+      <tr data-toggle-ticker="${safeTicker}" class="border-b border-outline-variant hover:bg-surface-container-high/60 cursor-pointer transition-colors text-sm">
         <td class="px-4 py-3.5 font-bold text-on-surface text-start">
           <div class="flex items-center gap-1.5">
             <span class="material-symbols-outlined text-[16px] text-primary transition-transform ${isExpanded ? 'rotate-90' : ''}">chevron_right</span>
-            <span class="num-ltr">${p.ticker}</span>
-            <span class="text-xs text-on-surface-variant font-normal num-ltr">(${tickerLots.length} lot${tickerLots.length === 1 ? '' : 's'})</span>
+            <span class="num-ltr">${safeTicker}</span>
+            <span class="text-xs text-on-surface-variant font-normal num-ltr">(${tickerLots.length} ${escapeHTML(lotWord)})</span>
           </div>
-          <span class="text-xs text-on-surface-variant font-normal ps-5 block truncate max-w-[180px]">${sectorLabel}</span>
+          <span class="text-xs text-on-surface-variant font-normal ps-5 block truncate max-w-[180px]">${safeSector}</span>
         </td>
         <td class="px-4 py-3.5 text-center">
-          ${renderQuantScoreBadge(p.quant_score, p.quant_status)}
+          ${renderQuantScoreBadge(p.quant_score, p.quant_status, p.asset_class)}
         </td>
         <td class="px-4 py-3.5 text-center">
-          <span class="px-2.5 py-0.5 rounded-md bg-surface-container-low border border-outline-variant text-xs font-mono num-ltr">${nativeCcy}</span>
+          <span class="px-2.5 py-0.5 rounded-md bg-surface-container-low border border-outline-variant text-xs font-mono num-ltr">${safeCcy}</span>
         </td>
         <td class="px-4 py-3.5 text-end font-mono text-on-surface num-ltr">${Number(p.quantity).toLocaleString('en-US', { maximumFractionDigits: 4 })}</td>
-        <td class="px-4 py-3.5 text-end font-mono text-on-surface-variant num-ltr">${nativeSym}${Number(p.avg_cost_native).toFixed(2)}</td>
-        <td class="px-4 py-3.5 text-end font-mono text-on-surface num-ltr">${nativeSym}${Number(p.current_price_native).toFixed(2)}</td>
-        <td class="px-4 py-3.5 text-end font-mono font-bold text-on-surface num-ltr">${fmtMoney(p.market_value_view, ccy)}</td>
-        <td class="px-4 py-3.5 text-end font-mono text-on-surface-variant num-ltr">${Number(p.weight_pct || 0).toFixed(1)}%</td>
+        <td class="px-4 py-3.5 text-end font-mono text-on-surface-variant num-ltr">${nativeSym}${fmtNum(p.avg_cost_native, 2)}</td>
+        <td class="px-4 py-3.5 text-end font-mono text-on-surface num-ltr">${nativeSym}${fmtNum(p.current_price_native, 2)}</td>
+        <td class="px-4 py-3.5 text-end font-mono font-bold text-on-surface num-ltr">${escapeHTML(fmtMoney(p.market_value_view, ccy))}</td>
+        <td class="px-4 py-3.5 text-end font-mono text-on-surface-variant num-ltr" title="${escapeHTML(weightTitle)}">${weightNav.toFixed(1)}%</td>
         <td class="px-4 py-3.5 text-end font-mono font-bold num-ltr ${grossColor}">
-          ${fmtSignedMoney(p.unrealized_pnl_view, ccy)}
-          <span class="text-xs block opacity-80 num-ltr">${fmtPct(p.unrealized_pnl_pct, 2)}</span>
+          ${escapeHTML(fmtSignedMoney(p.unrealized_pnl_view, ccy))}
+          <span class="text-xs block opacity-80 num-ltr">${escapeHTML(fmtPct(p.unrealized_pnl_pct, 2))}</span>
         </td>
-        <td class="px-4 py-3.5 text-end font-mono text-tertiary num-ltr">${fmtMoney(p.est_tax_view || 0, ccy)}</td>
-        <td class="px-4 py-3.5 text-end font-mono font-bold num-ltr ${netColor}">${fmtSignedMoney(netVal, ccy)}</td>
+        <td class="px-4 py-3.5 text-end font-mono text-tertiary num-ltr">${escapeHTML(fmtMoney(p.est_tax_view || 0, ccy))}</td>
+        <td class="px-4 py-3.5 text-end font-mono font-bold num-ltr ${netColor}">${escapeHTML(fmtSignedMoney(netVal, ccy))}</td>
       </tr>
     `;
 
     if (isExpanded) {
       const lotsRows = tickerLots.map(l => {
         const indexLabel = l.currency === 'USD'
-          ? `FX Buy: ₪${Number(l.fx_buy || 0).toFixed(3)} → ₪${Number(l.fx_now ?? l.fx_eval ?? 0).toFixed(3)}`
-          : `CPI Buy: ${Number(l.cpi_buy || 0).toFixed(1)} → ${Number(l.cpi_now ?? l.cpi_eval ?? 0).toFixed(1)}`;
+          ? `FX Buy: ₪${fmtNum(l.fx_buy, 3)} → ₪${fmtNum(l.fx_now ?? l.fx_eval, 3)}`
+          : `CPI Buy: ${fmtNum(l.cpi_buy, 1)} → ${fmtNum(l.cpi_now ?? l.cpi_eval, 1)}`;
         const inflGain = Number(l.inflationary_gain_ils || 0);
         // real_loss_ils is already signed (<= 0), so add it to real_gain_ils
         const realGain = Number(l.real_gain_ils || 0) + Number(l.real_loss_ils || 0);
         return `
           <tr class="border-b border-outline-variant text-xs font-mono text-on-surface-variant">
-            <td class="py-2 px-3 text-start text-primary num-ltr">${l.lot_id}</td>
-            <td class="py-2 px-3 text-start num-ltr">${l.buy_date}</td>
+            <td class="py-2 px-3 text-start text-primary num-ltr">${escapeHTML(String(l.lot_id ?? ''))}</td>
+            <td class="py-2 px-3 text-start num-ltr">${escapeHTML(String(l.buy_date ?? ''))}</td>
             <td class="py-2 px-3 text-end text-on-surface num-ltr">${Number(l.quantity).toLocaleString('en-US', { maximumFractionDigits: 4 })}</td>
-            <td class="py-2 px-3 text-end num-ltr">${nativeSym}${Number(l.buy_price).toFixed(2)}</td>
-            <td class="py-2 px-3 text-start text-xs num-ltr">${indexLabel} (${fmtPct((Number(l.inflationary_ratio || 1) - 1) * 100, 2)})</td>
-            <td class="py-2 px-3 text-end num-ltr">${fmtSignedMoney(inflGain, 'ILS')}</td>
-            <td class="py-2 px-3 text-end num-ltr ${colorClassForVal(realGain)}">${fmtSignedMoney(realGain, 'ILS')}</td>
-            <td class="py-2 px-3 text-end text-tertiary font-bold num-ltr">${fmtMoney(l.tax_ils || 0, 'ILS')}</td>
+            <td class="py-2 px-3 text-end num-ltr">${nativeSym}${fmtNum(l.buy_price, 2)}</td>
+            <td class="py-2 px-3 text-start text-xs num-ltr">${escapeHTML(indexLabel)} (${escapeHTML(fmtPct((Number(l.inflationary_ratio || 1) - 1) * 100, 2))})</td>
+            <td class="py-2 px-3 text-end num-ltr">${escapeHTML(fmtSignedMoney(inflGain, 'ILS'))}</td>
+            <td class="py-2 px-3 text-end num-ltr ${colorClassForVal(realGain)}">${escapeHTML(fmtSignedMoney(realGain, 'ILS'))}</td>
+            <td class="py-2 px-3 text-end text-tertiary font-bold num-ltr">${escapeHTML(fmtMoney(l.tax_ils || 0, 'ILS'))}</td>
           </tr>
         `;
       }).join('');
@@ -3494,20 +4053,20 @@ function renderHoldingsTable(positions, allLots, ccy) {
           <td colspan="11" class="p-4">
             <div class="bg-surface-container border border-outline-variant rounded-xl overflow-hidden">
               <div class="px-4 py-2 bg-surface-container-high text-xs font-bold uppercase tracking-wider text-primary flex justify-between items-center">
-                <span>FIFO Tax Lot Breakdown — ${p.ticker} (Section 88 Inflationary vs. Real Split)</span>
-                <span class="text-on-surface-variant font-mono">Statutory Tax Computation in ILS (₪)</span>
+                <span>${escapeHTML(t('lot_drawer_title'))} — ${safeTicker} (${escapeHTML(t('lot_drawer_subtitle'))})</span>
+                <span class="text-on-surface-variant font-mono">${escapeHTML(t('lot_statutory_note'))}</span>
               </div>
               <table class="w-full text-start border-collapse">
                 <thead>
                   <tr class="border-b border-outline-variant text-xs uppercase text-on-surface-variant">
-                    <th class="py-2 px-3 text-start">Lot ID</th>
-                    <th class="py-2 px-3 text-start">Buy Date</th>
-                    <th class="py-2 px-3 text-end">Open Qty</th>
-                    <th class="py-2 px-3 text-end">Buy Price</th>
-                    <th class="py-2 px-3 text-start">Base Index Drift <span class="info-tooltip" data-term="Original vs. Adjusted Cost Basis" tabindex="0">i</span></th>
-                    <th class="py-2 px-3 text-end">Inflationary Gain (0%) <span class="info-tooltip" data-term="Inflationary Exempt Gain" tabindex="0">i</span></th>
-                    <th class="py-2 px-3 text-end">Real Gain / Loss (₪) <span class="info-tooltip" data-term="Real Taxable Gain" tabindex="0">i</span></th>
-                    <th class="py-2 px-3 text-end">Est. Real Tax (25%)</th>
+                    <th class="py-2 px-3 text-start">${escapeHTML(t('th_lot_id'))}</th>
+                    <th class="py-2 px-3 text-start">${escapeHTML(t('th_buy_date'))}</th>
+                    <th class="py-2 px-3 text-end">${escapeHTML(t('th_open_qty'))}</th>
+                    <th class="py-2 px-3 text-end">${escapeHTML(t('th_buy_price'))}</th>
+                    <th class="py-2 px-3 text-start">${escapeHTML(t('th_base_index_drift'))} <span class="info-tooltip" data-term="Original vs. Adjusted Cost Basis" tabindex="0">i</span></th>
+                    <th class="py-2 px-3 text-end">${escapeHTML(t('th_infl_gain_0'))} <span class="info-tooltip" data-term="Inflationary Exempt Gain" tabindex="0">i</span></th>
+                    <th class="py-2 px-3 text-end">${escapeHTML(t('th_real_gain_loss'))} <span class="info-tooltip" data-term="Real Taxable Gain" tabindex="0">i</span></th>
+                    <th class="py-2 px-3 text-end">${escapeHTML(t('th_est_real_tax'))}</th>
                   </tr>
                 </thead>
                 <tbody>${lotsRows}</tbody>
@@ -3522,6 +4081,15 @@ function renderHoldingsTable(positions, allLots, ccy) {
   tbody.innerHTML = html;
 }
 
+(function bindHoldingsDelegation() {
+  const tbody = document.getElementById('portfolio-holdings-body');
+  if (!tbody) return;
+  tbody.addEventListener('click', (e) => {
+    const tr = e.target.closest('tr[data-toggle-ticker]');
+    if (tr) togglePositionLots(tr.getAttribute('data-toggle-ticker'));
+  });
+})();
+
 function toggleDna16Drawer() {
   portfolioState.dna16Open = !portfolioState.dna16Open;
   const drawer = document.getElementById('pf-dna-16-drawer');
@@ -3535,7 +4103,12 @@ function renderPortfolioQuantDNA(dna, ccy) {
 
   const covBadge = document.getElementById('pf-dna-coverage-badge');
   if (covBadge) {
-    covBadge.textContent = `${t('factor_coverage_prefix')}: ${Number(dna.factor_coverage_pct || 0).toFixed(1)}% (${dna.covered_holdings_count || 0}/${dna.total_holdings_count || 0})`;
+    const eqCov = Number(dna.factor_coverage_equity_pct ?? dna.factor_coverage_pct ?? 0);
+    const navCov = dna.factor_coverage_nav_pct != null ? Number(dna.factor_coverage_nav_pct) : null;
+    const covLabel = navCov != null
+      ? `${navCov.toFixed(1)}% ${t('sector_nav_weight_note')} (${eqCov.toFixed(1)}% ${t('sector_eq_weight_note')})`
+      : `${eqCov.toFixed(1)}%`;
+    covBadge.textContent = `${t('factor_coverage_prefix')}: ${covLabel} (${dna.covered_holdings_count || 0}/${dna.total_holdings_count || 0})`;
   }
   const scoreBadge = document.getElementById('pf-dna-score-badge');
   if (scoreBadge) {
@@ -3544,14 +4117,21 @@ function renderPortfolioQuantDNA(dna, ccy) {
     scoreBadge.textContent = `${t('c_ffi_score_prefix')}: ${sc.toFixed(1)} vs ${bSc.toFixed(1)}`;
   }
 
-  // 1. Render 5-Pillar Radar Chart
-  const pillarNames = ['Valuation', 'Growth', 'Quality', 'Safety & Income', 'Momentum'];
-  const portPillarVals = pillarNames.map(p => Number(dna.pillars?.[p] || 0));
-  const benchPillarVals = pillarNames.map(p => Number(dna.benchmark_pillars?.[p] || 50));
+  // 1. Render 5-Pillar Radar Chart (lazy: only when advanced view is active)
+  const pillarDefs = [
+    { key: 'Valuation', i18n: 'pillar_valuation' },
+    { key: 'Growth', i18n: 'pillar_growth' },
+    { key: 'Quality', i18n: 'pillar_quality' },
+    { key: 'Safety & Income', i18n: 'pillar_safety_income' },
+    { key: 'Momentum', i18n: 'pillar_momentum' }
+  ];
+  const portPillarVals = pillarDefs.map(p => Number(dna.pillars?.[p.key] || 0));
+  const benchPillarVals = pillarDefs.map(p => Number(dna.benchmark_pillars?.[p.key] || 50));
+  const isAdvVisible = portfolioState.workspace === 'portfolio' && portfolioState.viewTier === 'advanced';
 
   const tc = getChartThemeColors();
   const radarCanvas = document.getElementById('portfolio-dna-radar-chart');
-  if (radarCanvas) {
+  if (radarCanvas && isAdvVisible) {
     const rCtx = radarCanvas.getContext('2d');
     if (portfolioRadarChartInstance) {
       portfolioRadarChartInstance.destroy();
@@ -3560,10 +4140,10 @@ function renderPortfolioQuantDNA(dna, ccy) {
     portfolioRadarChartInstance = new Chart(rCtx, {
       type: 'radar',
       data: {
-        labels: pillarNames,
+        labels: pillarDefs.map(p => t(p.i18n)),
         datasets: [
           {
-            label: 'Portfolio DNA',
+            label: t('dna_radar_portfolio'),
             data: portPillarVals,
             borderColor: '#10B981',
             backgroundColor: 'rgba(16, 185, 129, 0.20)',
@@ -3572,7 +4152,7 @@ function renderPortfolioQuantDNA(dna, ccy) {
             pointRadius: 3
           },
           {
-            label: 'Market Baseline',
+            label: t('dna_radar_baseline'),
             data: benchPillarVals,
             borderColor: '#3B82F6',
             backgroundColor: 'rgba(59, 130, 246, 0.10)',
@@ -3610,18 +4190,18 @@ function renderPortfolioQuantDNA(dna, ccy) {
   // 2. Render 5-Pillar Chips
   const pillarStrip = document.getElementById('pf-dna-pillar-strip');
   if (pillarStrip) {
-    pillarStrip.innerHTML = pillarNames.map(p => {
-      const val = Number(dna.pillars?.[p] || 0);
-      const tilt = Number(dna.pillar_tilts?.[p] || 0);
+    pillarStrip.innerHTML = pillarDefs.map(p => {
+      const val = Number(dna.pillars?.[p.key] || 0);
+      const tilt = Number(dna.pillar_tilts?.[p.key] || 0);
       const tiltColor = colorClassForVal(tilt);
       return `
         <div class="bg-surface-container-low border border-outline-variant rounded-lg p-2">
           <div class="flex items-center justify-between gap-1">
-            <span class="text-[9px] uppercase font-bold text-on-surface-variant truncate">${p}</span>
-            <span class="info-tooltip" data-term="${p}" tabindex="0">i</span>
+            <span class="text-[9px] uppercase font-bold text-on-surface-variant truncate">${escapeHTML(t(p.i18n))}</span>
+            <span class="info-tooltip" data-term="${escapeHTML(p.key)}" tabindex="0">i</span>
           </div>
           <span class="text-xs font-extrabold text-on-surface font-mono num-ltr block mt-0.5">${val.toFixed(1)}</span>
-          <span class="text-[9px] font-mono num-ltr ${tiltColor}">${tilt >= 0 ? '+' : ''}${tilt.toFixed(1)} vs Mkt</span>
+          <span class="text-[9px] font-mono num-ltr ${tiltColor}">${tilt >= 0 ? '+' : ''}${tilt.toFixed(1)} ${escapeHTML(t('vs_mkt_label'))}</span>
         </div>
       `;
     }).join('');
@@ -3633,19 +4213,20 @@ function renderPortfolioQuantDNA(dna, ccy) {
     const indObj = dna.indicators || {};
     const baseObj = dna.benchmark_indicators || {};
     drawer16.innerHTML = Object.keys(indObj).map(col => {
+      const safeCol = escapeHTML(col);
       const v = Number(indObj[col] || 0);
       const b = Number(baseObj[col] || 50);
       const diff = v - b;
       return `
         <div class="bg-surface-container-low border border-outline-variant rounded p-2 text-[10px]">
           <div class="flex justify-between items-center font-bold text-on-surface">
-            <span class="truncate flex items-center gap-1">${col} <span class="info-tooltip" data-term="${col}" tabindex="0">i</span></span>
+            <span class="truncate flex items-center gap-1">${safeCol} <span class="info-tooltip" data-term="${safeCol}" tabindex="0">i</span></span>
             <span class="font-mono num-ltr ${colorClassForVal(diff)}">${v.toFixed(0)}</span>
           </div>
           <div class="w-full h-1.5 bg-surface-container-high rounded-full overflow-hidden mt-1">
             <div class="h-full bg-primary rounded-full" style="width:${Math.min(100, Math.max(0, v))}%"></div>
           </div>
-          <span class="text-[9px] text-on-surface-variant font-mono num-ltr block mt-0.5">Mkt Base: ${b.toFixed(0)}</span>
+          <span class="text-[9px] text-on-surface-variant font-mono num-ltr block mt-0.5">${escapeHTML(t('mkt_base_label'))} ${b.toFixed(0)}</span>
         </div>
       `;
     }).join('');
@@ -3659,7 +4240,7 @@ function renderPortfolioQuantDNA(dna, ccy) {
   }
 
   const sectorCanvas = document.getElementById('portfolio-sector-chart');
-  if (sectorCanvas) {
+  if (sectorCanvas && isAdvVisible) {
     const sCtx = sectorCanvas.getContext('2d');
     if (portfolioSectorChartInstance) {
       portfolioSectorChartInstance.destroy();
@@ -3669,12 +4250,12 @@ function renderPortfolioQuantDNA(dna, ccy) {
     portfolioSectorChartInstance = new Chart(sCtx, {
       type: 'bar',
       data: {
-        labels: sectors.map(s => s.sector),
+        labels: sectors.map(s => s.sector === 'Cash' ? t('status_cash') : s.sector),
         datasets: [
           {
-            label: 'Sector Weight (%)',
-            data: sectors.map(s => Number(s.weight_pct || 0)),
-            backgroundColor: sectors.map((_, i) => secColors[i % secColors.length]),
+            label: `${t('th_weight')} (% NAV)`,
+            data: sectors.map(s => Number(s.weight_nav_pct ?? s.weight_pct ?? 0)),
+            backgroundColor: sectors.map((s, i) => s.asset_class === 'CASH' || s.sector === 'Cash' ? '#34D399' : secColors[i % secColors.length]),
             borderRadius: 4,
             barThickness: 16
           }
@@ -3693,7 +4274,7 @@ function renderPortfolioQuantDNA(dna, ccy) {
             borderColor: tc.tooltipBorder,
             borderWidth: 1,
             callbacks: {
-              label: ctx => `Weight: ${Number(ctx.parsed.x || 0).toFixed(2)}%`
+              label: ctx => `${t('th_weight')}: ${Number(ctx.parsed.x || 0).toFixed(2)}%`
             }
           }
         },
@@ -3719,21 +4300,31 @@ function renderPortfolioQuantDNA(dna, ccy) {
       secTbody.innerHTML = `<tr><td colspan="5" class="py-4 text-center text-on-surface-variant text-xs">${escapeHTML(t('no_sector_data'))}</td></tr>`;
     } else {
       secTbody.innerHTML = sectors.map(s => {
+        const isCash = s.asset_class === 'CASH' || s.sector === 'Cash';
         const pnlColor = colorClassForVal(s.unrealized_pnl_view);
-        const qBadge = s.avg_quant_score !== null && s.avg_quant_score !== undefined
-          ? renderQuantScoreBadge(s.avg_quant_score, s.avg_quant_score >= 70 ? 'STRONG' : (s.avg_quant_score >= 45 ? 'NEUTRAL' : 'WARNING'))
-          : `<span class="text-xs font-mono text-on-surface-variant num-ltr">ETF / TASE</span>`;
+        const qBadge = isCash
+          ? renderQuantScoreBadge(null, 'CASH', 'CASH')
+          : (s.avg_quant_score !== null && s.avg_quant_score !== undefined
+            ? renderQuantScoreBadge(s.avg_quant_score, s.avg_quant_score >= 70 ? 'STRONG' : (s.avg_quant_score >= 45 ? 'NEUTRAL' : 'WARNING'))
+            : renderQuantScoreBadge(null, 'UNCOVERED_EQUITY', 'UNCOVERED_EQUITY'));
+        const wNav = Number(s.weight_nav_pct ?? s.weight_pct ?? 0);
+        const wEq = Number(s.weight_equity_pct ?? 0);
+        const sectorTitle = isCash ? t('status_cash') : (s.sector || 'Unclassified');
+        const eqSub = !isCash ? `<span class="text-[10px] text-on-surface-variant block font-normal num-ltr">${wEq.toFixed(1)}% ${escapeHTML(t('sector_eq_weight_note'))}</span>` : '';
         return `
           <tr class="border-b border-outline-variant hover:bg-surface-container-high/40 font-mono text-sm">
             <td class="py-3.5 px-4 text-start font-sans font-bold text-on-surface">
-              ${s.sector}
-              <span class="text-xs text-on-surface-variant font-normal block num-ltr">${(s.tickers || []).join(', ')}</span>
+              ${escapeHTML(sectorTitle)}
+              <span class="text-xs text-on-surface-variant font-normal block num-ltr">${escapeHTML((s.tickers || []).join(', '))}</span>
             </td>
-            <td class="py-3.5 px-4 text-end font-bold text-on-surface num-ltr">${Number(s.weight_pct).toFixed(1)}%</td>
-            <td class="py-3.5 px-4 text-end text-on-surface num-ltr">${fmtMoney(s.market_value_view, ccy)}</td>
+            <td class="py-3.5 px-4 text-end font-bold text-on-surface num-ltr">
+              ${wNav.toFixed(2)}%
+              ${eqSub}
+            </td>
+            <td class="py-3.5 px-4 text-end text-on-surface num-ltr">${escapeHTML(fmtMoney(s.market_value_view, ccy))}</td>
             <td class="py-3.5 px-4 text-end font-bold num-ltr ${pnlColor}">
-              ${fmtSignedMoney(s.unrealized_pnl_view, ccy)}
-              <span class="text-xs block opacity-80 num-ltr">(${fmtPct(s.sector_return_pct, 1)})</span>
+              ${escapeHTML(fmtSignedMoney(s.unrealized_pnl_view, ccy))}
+              <span class="text-xs block opacity-80 num-ltr">(${escapeHTML(fmtPct(s.sector_return_pct, 1))})</span>
             </td>
             <td class="py-3.5 px-4 text-center">${qBadge}</td>
           </tr>
@@ -3769,15 +4360,15 @@ function renderTlhSimulator(tlhCandidates, taxSummary) {
         return `
           <tr class="border-b border-outline-variant hover:bg-surface-container-high/50 font-mono text-sm">
             <td class="py-3.5 px-4 text-center">
-              <input type="checkbox" ${checked} onchange="toggleTlhLotSelection(${lotId})" class="accent-[#10B981] cursor-pointer" />
+              <input type="checkbox" ${checked} data-tlh-lot-id="${lotId}" class="accent-[#10B981] cursor-pointer" />
             </td>
-            <td class="py-3.5 px-4 text-start font-bold text-on-surface num-ltr">${c.ticker} <span class="text-xs text-primary">#${lotId}</span></td>
-            <td class="py-3.5 px-4 text-start text-on-surface-variant num-ltr">${c.buy_date}</td>
+            <td class="py-3.5 px-4 text-start font-bold text-on-surface num-ltr">${escapeHTML(c.ticker)} <span class="text-xs text-primary">#${lotId}</span></td>
+            <td class="py-3.5 px-4 text-start text-on-surface-variant num-ltr">${escapeHTML(String(c.buy_date ?? ''))}</td>
             <td class="py-3.5 px-4 text-end text-on-surface num-ltr">${Number(c.quantity).toLocaleString('en-US', { maximumFractionDigits: 4 })}</td>
-            <td class="py-3.5 px-4 text-end text-on-surface-variant num-ltr">${fmtMoney(c.original_cost_ils, 'ILS')}</td>
-            <td class="py-3.5 px-4 text-end text-on-surface num-ltr">${fmtMoney(c.proceeds_ils, 'ILS')}</td>
-            <td class="py-3.5 px-4 text-end font-bold text-tertiary num-ltr">${fmtSignedMoney(c.real_loss_ils, 'ILS')}</td>
-            <td class="py-3.5 px-4 text-end font-bold text-secondary num-ltr">+${fmtMoney(shield, 'ILS')}</td>
+            <td class="py-3.5 px-4 text-end text-on-surface-variant num-ltr">${escapeHTML(fmtMoney(c.original_cost_ils, 'ILS'))}</td>
+            <td class="py-3.5 px-4 text-end text-on-surface num-ltr">${escapeHTML(fmtMoney(c.proceeds_ils, 'ILS'))}</td>
+            <td class="py-3.5 px-4 text-end font-bold text-tertiary num-ltr">${escapeHTML(fmtSignedMoney(c.real_loss_ils, 'ILS'))}</td>
+            <td class="py-3.5 px-4 text-end font-bold text-secondary num-ltr">+${escapeHTML(fmtMoney(shield, 'ILS'))}</td>
           </tr>
         `;
       }).join('');
@@ -3786,6 +4377,15 @@ function renderTlhSimulator(tlhCandidates, taxSummary) {
 
   updateTlhSimulationRibbon(list, taxSummary || {});
 }
+
+(function bindTlhDelegation() {
+  const tbody = document.getElementById('portfolio-tlh-body');
+  if (!tbody) return;
+  tbody.addEventListener('change', (e) => {
+    const cb = e.target.closest('input[data-tlh-lot-id]');
+    if (cb) toggleTlhLotSelection(Number(cb.getAttribute('data-tlh-lot-id')));
+  });
+})();
 
 function toggleTlhLotSelection(lotId) {
   const id = Number(lotId);
@@ -3843,6 +4443,7 @@ function togglePositionLots(ticker) {
 }
 
 async function fetchPortfolioAnalytics() {
+  const req = startChannelRequest('analytics');
   try {
     const payload = {
       window: portfolioState.window,
@@ -3852,20 +4453,26 @@ async function fetchPortfolioAnalytics() {
       benchmarks: portfolioState.benchmarks,
       cash_mode: 'auto'
     };
-    const res = await fetch('/api/portfolio/analytics', {
+    const data = await fetchJSON('/api/portfolio/analytics', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      signal: req.signal,
       body: JSON.stringify(payload)
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Failed to compute analytics');
+    if (!req.isCurrent()) return;
     portfolioState.lastAnalytics = data;
     renderPortfolioAnalyticsKPIs(data);
     renderPortfolioChart(data);
   } catch (err) {
+    if (isAbortError(err) || !req.isCurrent()) return;
     console.error('Portfolio analytics error:', err);
     showToast('Analytics calculation error: ' + err.message, 'error');
   }
+}
+
+function fmtNullablePct(val, digits = 2, showPlus = true, fallback = 'N/A') {
+  if (val === null || val === undefined || val === '' || !Number.isFinite(Number(val))) return fallback;
+  return fmtPct(Number(val), digits, showPlus);
 }
 
 function renderPortfolioAnalyticsKPIs(data) {
@@ -3874,41 +4481,41 @@ function renderPortfolioAnalyticsKPIs(data) {
   const whatIf = data.what_if || {};
   const ccy = data.view_currency || portfolioState.viewCurrency;
 
-  // Card 2: TWR vs XIRR
+  // Card 2: TWR vs XIRR (null-safe Wave 5 KPIs)
   const twrEl = document.getElementById('pf-kpi-twr');
   if (twrEl) {
-    twrEl.textContent = fmtPct(kpis.twr_total_pct, 2);
-    twrEl.className = `text-2xl xl:text-3xl font-extrabold tracking-tight num-ltr mt-0.5 ${colorClassForVal(kpis.twr_total_pct)}`;
+    twrEl.textContent = fmtNullablePct(kpis.twr_total_pct, 2, true, 'N/A');
+    twrEl.className = `text-2xl xl:text-3xl font-extrabold tracking-tight num-ltr mt-0.5 ${kpis.twr_total_pct != null ? colorClassForVal(kpis.twr_total_pct) : 'text-on-surface-variant'}`;
   }
   const xirrEl = document.getElementById('pf-kpi-xirr');
   if (xirrEl) {
-    xirrEl.textContent = fmtPct(kpis.xirr_annualized_pct, 2);
-    xirrEl.className = `text-2xl xl:text-3xl font-extrabold tracking-tight num-ltr mt-0.5 ${colorClassForVal(kpis.xirr_annualized_pct)}`;
+    xirrEl.textContent = fmtNullablePct(kpis.xirr_annualized_pct, 2, true, 'N/A');
+    xirrEl.className = `text-2xl xl:text-3xl font-extrabold tracking-tight num-ltr mt-0.5 ${kpis.xirr_annualized_pct != null ? colorClassForVal(kpis.xirr_annualized_pct) : 'text-on-surface-variant'}`;
   }
   const twrAnnEl = document.getElementById('pf-kpi-twr-ann');
-  if (twrAnnEl) twrAnnEl.textContent = fmtPct(kpis.twr_annualized_pct, 2);
+  if (twrAnnEl) twrAnnEl.textContent = fmtNullablePct(kpis.twr_annualized_pct, 2, true, 'N/A');
   const dietzEl = document.getElementById('pf-kpi-dietz');
-  if (dietzEl) dietzEl.textContent = fmtPct(kpis.mwr_dietz_total_pct, 2);
+  if (dietzEl) dietzEl.textContent = fmtNullablePct(kpis.mwr_dietz_total_pct, 2, true, 'N/A');
 
-  // ILS Attribution Bar
+  // ILS Attribution Bar (tax_and_fee_drag_pct is already signed from Wave 5)
   const attrAsset = document.getElementById('pf-attr-asset');
   if (attrAsset) {
-    attrAsset.textContent = fmtPct(attr.pure_asset_return_pct, 2);
-    attrAsset.className = `font-mono num-ltr ${colorClassForVal(attr.pure_asset_return_pct)}`;
+    attrAsset.textContent = fmtNullablePct(attr.pure_asset_return_pct, 2, true, 'N/A');
+    attrAsset.className = `font-mono num-ltr ${attr.pure_asset_return_pct != null ? colorClassForVal(attr.pure_asset_return_pct) : 'text-on-surface-variant'}`;
   }
   const attrFx = document.getElementById('pf-attr-fx');
   if (attrFx) {
-    attrFx.textContent = fmtPct(attr.fx_impact_pct, 2);
-    attrFx.className = `font-mono num-ltr ${colorClassForVal(attr.fx_impact_pct)}`;
+    attrFx.textContent = fmtNullablePct(attr.fx_impact_pct, 2, true, 'N/A');
+    attrFx.className = `font-mono num-ltr ${attr.fx_impact_pct != null ? colorClassForVal(attr.fx_impact_pct) : 'text-on-surface-variant'}`;
   }
   const attrDrag = document.getElementById('pf-attr-drag');
   if (attrDrag) {
-    attrDrag.textContent = fmtPct(-(attr.tax_and_fee_drag_pct || 0), 2);
+    attrDrag.textContent = fmtNullablePct(attr.tax_and_fee_drag_pct, 2, true, 'N/A');
   }
   const attrNet = document.getElementById('pf-attr-net');
   if (attrNet) {
-    attrNet.textContent = fmtPct(attr.net_after_tax_twr_pct, 2);
-    attrNet.className = `font-mono num-ltr ${colorClassForVal(attr.net_after_tax_twr_pct)}`;
+    attrNet.textContent = fmtNullablePct(attr.net_after_tax_twr_pct, 2, true, 'N/A');
+    attrNet.className = `font-mono num-ltr ${attr.net_after_tax_twr_pct != null ? colorClassForVal(attr.net_after_tax_twr_pct) : 'text-on-surface-variant'}`;
   }
 
   // Subtitle
@@ -3921,20 +4528,20 @@ function renderPortfolioAnalyticsKPIs(data) {
     subElAdv.textContent = `${data.start_date || '--'} → ${data.end_date || '--'} (${ccy})`;
   }
 
-  // Slice Risk KPI Strip
+  // Slice Risk KPI Strip (null-safe Wave 5 KPIs -> "N/A")
   const setSlice = (id, text, colorCls) => {
     const el = document.getElementById(id);
     if (!el) return;
     el.textContent = text;
     if (colorCls) el.className = `text-sm font-bold font-mono mt-0.5 block num-ltr ${colorCls}`;
   };
-  setSlice('pf-slice-ann-ret', fmtPct(kpis.twr_annualized_pct, 2), colorClassForVal(kpis.twr_annualized_pct));
-  setSlice('pf-slice-vol', fmtPct(kpis.annualized_volatility_pct, 2, false), 'text-on-surface');
-  setSlice('pf-slice-sharpe', Number(kpis.sharpe_ratio || 0).toFixed(2), colorClassForVal(kpis.sharpe_ratio));
-  setSlice('pf-slice-sortino', Number(kpis.sortino_ratio || 0).toFixed(2), colorClassForVal(kpis.sortino_ratio));
-  setSlice('pf-slice-beta', Number(kpis.beta_vs_benchmark || 0).toFixed(2), 'text-on-surface');
-  setSlice('pf-slice-alpha', fmtPct(kpis.alpha_annualized_pct, 2), colorClassForVal(kpis.alpha_annualized_pct));
-  setSlice('pf-slice-maxdd', fmtPct(kpis.max_drawdown_pct, 2, false), 'text-tertiary');
+  setSlice('pf-slice-ann-ret', fmtNullablePct(kpis.twr_annualized_pct, 2, true, 'N/A'), kpis.twr_annualized_pct != null ? colorClassForVal(kpis.twr_annualized_pct) : 'text-on-surface-variant');
+  setSlice('pf-slice-vol', fmtNullablePct(kpis.annualized_volatility_pct, 2, false, 'N/A'), kpis.annualized_volatility_pct != null ? 'text-on-surface' : 'text-on-surface-variant');
+  setSlice('pf-slice-sharpe', fmtNum(kpis.sharpe_ratio, 2, 'N/A'), kpis.sharpe_ratio != null && Number.isFinite(Number(kpis.sharpe_ratio)) ? colorClassForVal(kpis.sharpe_ratio) : 'text-on-surface-variant');
+  setSlice('pf-slice-sortino', fmtNum(kpis.sortino_ratio, 2, 'N/A'), kpis.sortino_ratio != null && Number.isFinite(Number(kpis.sortino_ratio)) ? colorClassForVal(kpis.sortino_ratio) : 'text-on-surface-variant');
+  setSlice('pf-slice-beta', fmtNum(kpis.beta_vs_benchmark, 2, 'N/A'), kpis.beta_vs_benchmark != null && Number.isFinite(Number(kpis.beta_vs_benchmark)) ? 'text-on-surface' : 'text-on-surface-variant');
+  setSlice('pf-slice-alpha', fmtNullablePct(kpis.alpha_annualized_pct, 2, true, 'N/A'), kpis.alpha_annualized_pct != null ? colorClassForVal(kpis.alpha_annualized_pct) : 'text-on-surface-variant');
+  setSlice('pf-slice-maxdd', fmtNullablePct(kpis.max_drawdown_pct, 2, false, 'N/A'), kpis.max_drawdown_pct != null ? 'text-tertiary' : 'text-on-surface-variant');
 
   // What-If Opportunity Simulator Banner
   const whatIfBanner = document.getElementById('pf-whatif-banner');
@@ -3943,23 +4550,23 @@ function renderPortfolioAnalyticsKPIs(data) {
     if (entries.length > 0) {
       whatIfBanner.innerHTML = entries.map(w => {
         const termVal = w.terminal_benchmark_nav ?? w.terminal_value ?? 0;
-        const xirrVal = w.benchmark_xirr_pct ?? w.xirr_pct ?? 0;
+        const xirrVal = w.benchmark_xirr_pct ?? w.xirr_pct ?? null;
         const exVal = w.excess_value_created ?? w.excess_value ?? 0;
         const excessColor = colorClassForVal(exVal);
         const exValAfterTax = w.after_tax_excess_value;
         const afterTaxHtml = exValAfterTax != null
-          ? `<span class="text-[10px] text-on-surface-variant font-mono block num-ltr">After-Tax: <span class="${colorClassForVal(exValAfterTax)} font-bold">${fmtSignedMoney(exValAfterTax, ccy)}</span></span>`
+          ? `<span class="text-[10px] text-on-surface-variant font-mono block num-ltr">${escapeHTML(t('whatif_after_tax'))} <span class="${colorClassForVal(exValAfterTax)} font-bold">${escapeHTML(fmtSignedMoney(exValAfterTax, ccy))}</span></span>`
           : '';
         return `
           <div class="bg-surface-container-low border border-outline-variant rounded-lg px-3.5 py-2.5 flex justify-between items-center text-xs">
             <div class="text-start">
-              <span class="text-[10px] uppercase font-bold text-on-surface-variant block">What-If Cash Flows → ${w.benchmark}</span>
-              <span class="font-mono text-on-surface font-bold num-ltr">Sim NAV: ${fmtMoney(termVal, ccy)}</span>
-              <span class="text-[10px] text-on-surface-variant font-mono ms-1 num-ltr">(XIRR ${fmtPct(xirrVal, 1)})</span>
+              <span class="text-[10px] uppercase font-bold text-on-surface-variant block">${escapeHTML(t('whatif_cf_label'))} ${escapeHTML(String(w.benchmark ?? ''))}</span>
+              <span class="font-mono text-on-surface font-bold num-ltr">${escapeHTML(t('whatif_sim_nav'))} ${escapeHTML(fmtMoney(termVal, ccy))}</span>
+              <span class="text-[10px] text-on-surface-variant font-mono ms-1 num-ltr">(XIRR ${escapeHTML(fmtNullablePct(xirrVal, 1, true, 'N/A'))})</span>
             </div>
             <div class="text-end">
-              <span class="text-[10px] uppercase font-bold text-on-surface-variant block">Portfolio Excess</span>
-              <span class="font-mono font-bold num-ltr ${excessColor}">${fmtSignedMoney(exVal, ccy)}</span>
+              <span class="text-[10px] uppercase font-bold text-on-surface-variant block">${escapeHTML(t('whatif_port_excess'))}</span>
+              <span class="font-mono font-bold num-ltr ${excessColor}">${escapeHTML(fmtSignedMoney(exVal, ccy))}</span>
               ${afterTaxHtml}
             </div>
           </div>
@@ -4106,25 +4713,29 @@ function renderPortfolioChart(data) {
   const curves = data.curves || [];
   const labels = curves.map(r => r.date);
   const ccy = data.view_currency || portfolioState.viewCurrency;
+  const isPortfolioOpen = portfolioState.workspace === 'portfolio';
+  if (!isPortfolioOpen) return;
 
-  const canvasStd = document.getElementById('portfolio-main-chart');
-  if (canvasStd) {
-    if (portfolioChartInstance) {
-      portfolioChartInstance.destroy();
-      portfolioChartInstance = null;
+  if (portfolioState.viewTier === 'standard') {
+    const canvasStd = document.getElementById('portfolio-main-chart');
+    if (canvasStd) {
+      if (portfolioChartInstance) {
+        portfolioChartInstance.destroy();
+        portfolioChartInstance = null;
+      }
+      const dsStd = buildChartDatasets(curves, 'TWR', ccy);
+      portfolioChartInstance = createPortfolioChartObject(canvasStd, labels, dsStd, 'TWR', ccy);
     }
-    const dsStd = buildChartDatasets(curves, 'TWR', ccy);
-    portfolioChartInstance = createPortfolioChartObject(canvasStd, labels, dsStd, 'TWR', ccy);
-  }
-
-  const canvasAdv = document.getElementById('portfolio-adv-chart');
-  if (canvasAdv) {
-    if (portfolioAdvChartInstance) {
-      portfolioAdvChartInstance.destroy();
-      portfolioAdvChartInstance = null;
+  } else {
+    const canvasAdv = document.getElementById('portfolio-adv-chart');
+    if (canvasAdv) {
+      if (portfolioAdvChartInstance) {
+        portfolioAdvChartInstance.destroy();
+        portfolioAdvChartInstance = null;
+      }
+      const dsAdv = buildChartDatasets(curves, portfolioState.chartMode, ccy);
+      portfolioAdvChartInstance = createPortfolioChartObject(canvasAdv, labels, dsAdv, portfolioState.chartMode, ccy);
     }
-    const dsAdv = buildChartDatasets(curves, portfolioState.chartMode, ccy);
-    portfolioAdvChartInstance = createPortfolioChartObject(canvasAdv, labels, dsAdv, portfolioState.chartMode, ccy);
   }
 }
 
@@ -4157,14 +4768,16 @@ function handleTxTypeChange() {
 }
 
 async function fetchPortfolioTransactions() {
+  const req = startChannelRequest('transactions');
   try {
-    const res = await fetch('/api/portfolio/transactions');
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Failed to fetch transactions');
+    const data = await fetchJSON('/api/portfolio/transactions', { signal: req.signal });
+    if (!req.isCurrent()) return;
     const txList = Array.isArray(data) ? data : (data.transactions || []);
     renderTransactionsTable(txList);
   } catch (err) {
+    if (isAbortError(err) || !req.isCurrent()) return;
     console.error('Transactions fetch error:', err);
+    showToast('Failed to load transactions: ' + err.message, 'error');
   }
 }
 
@@ -4179,29 +4792,30 @@ function renderTransactionsTable(txs) {
     return;
   }
 
-  const badgeForType = (t) => {
-    if (t === 'BUY') return 'bg-secondary/15 text-secondary border-secondary/30';
-    if (t === 'SELL') return 'bg-tertiary/15 text-tertiary border-tertiary/30';
-    if (t === 'DIVIDEND') return 'bg-primary/15 text-primary border-primary/30';
+  const badgeForType = (txType) => {
+    if (txType === 'BUY') return 'bg-secondary/15 text-secondary border-secondary/30';
+    if (txType === 'SELL') return 'bg-tertiary/15 text-tertiary border-tertiary/30';
+    if (txType === 'DIVIDEND') return 'bg-primary/15 text-primary border-primary/30';
     return 'bg-surface-container-high text-on-surface-variant border-outline-variant';
   };
 
   tbody.innerHTML = txs.slice().reverse().map(tx => {
     const sym = tx.currency === 'ILS' ? '₪' : '$';
+    const safeTxId = escapeHTML(String(tx.tx_id ?? ''));
     return `
       <tr class="border-b border-outline-variant hover:bg-surface-container-high/40 text-sm font-mono">
-        <td class="px-4 py-3.5 text-start text-on-surface-variant num-ltr">${tx.date}</td>
+        <td class="px-4 py-3.5 text-start text-on-surface-variant num-ltr">${escapeHTML(String(tx.date ?? ''))}</td>
         <td class="px-4 py-3.5 text-start">
-          <span class="px-2.5 py-0.5 rounded-md border text-xs font-bold num-ltr ${badgeForType(tx.tx_type)}">${tx.tx_type}</span>
+          <span class="px-2.5 py-0.5 rounded-md border text-xs font-bold num-ltr ${badgeForType(tx.tx_type)}">${escapeHTML(String(tx.tx_type ?? ''))}</span>
         </td>
-        <td class="px-4 py-3.5 text-start font-bold text-on-surface num-ltr">${tx.ticker}</td>
+        <td class="px-4 py-3.5 text-start font-bold text-on-surface num-ltr">${escapeHTML(String(tx.ticker ?? ''))}</td>
         <td class="px-4 py-3.5 text-end text-on-surface num-ltr">${Number(tx.quantity).toLocaleString('en-US', { maximumFractionDigits: 4 })}</td>
-        <td class="px-4 py-3.5 text-end text-on-surface-variant num-ltr">${sym}${Number(tx.price).toFixed(2)}</td>
-        <td class="px-4 py-3.5 text-end text-on-surface-variant num-ltr">${sym}${Number(tx.fee || 0).toFixed(2)}</td>
-        <td class="px-4 py-3.5 text-center text-xs num-ltr">${tx.currency}</td>
+        <td class="px-4 py-3.5 text-end text-on-surface-variant num-ltr">${sym}${fmtNum(tx.price, 2)}</td>
+        <td class="px-4 py-3.5 text-end text-on-surface-variant num-ltr">${sym}${fmtNum(tx.fee || 0, 2)}</td>
+        <td class="px-4 py-3.5 text-center text-xs num-ltr">${escapeHTML(String(tx.currency ?? ''))}</td>
         <td class="px-4 py-3.5 text-start text-on-surface-variant font-sans truncate max-w-[180px]" title="${escapeHTML(tx.notes || '')}">${escapeHTML(tx.notes || '-')}</td>
         <td class="px-4 py-3.5 text-center">
-          <button onclick="deletePortfolioTransaction('${tx.tx_id}')" class="text-on-surface-variant hover:text-tertiary transition-colors" title="Delete transaction">
+          <button type="button" data-delete-tx-id="${safeTxId}" class="text-on-surface-variant hover:text-tertiary transition-colors" title="Delete transaction">
             <span class="material-symbols-outlined text-[16px]">delete</span>
           </button>
         </td>
@@ -4209,6 +4823,20 @@ function renderTransactionsTable(txs) {
     `;
   }).join('');
 }
+
+(function bindTransactionsDelegation() {
+  const tbody = document.getElementById('portfolio-tx-body');
+  if (!tbody) return;
+  tbody.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-delete-tx-id]');
+    if (!btn) return;
+    const rawId = btn.getAttribute('data-delete-tx-id');
+    const parsedId = parseInt(rawId, 10);
+    if (Number.isInteger(parsedId)) {
+      deletePortfolioTransaction(parsedId);
+    }
+  });
+})();
 
 function showTxFeedback(msg, isError = false) {
   const el = document.getElementById('tx-feedback');
@@ -4244,19 +4872,14 @@ async function submitPortfolioTransaction(event) {
   };
 
   try {
-    const res = await fetch('/api/portfolio/transactions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Transaction failed');
+    await fetchAdminMutation('/api/portfolio/transactions', payload);
     const msg = `Recorded ${tx_type} ${ticker} (${quantity} @ ${price})`;
     showTxFeedback(msg);
     showToast(msg, 'success');
     closeTxDrawer();
     await refreshPortfolioWorkspace();
   } catch (err) {
+    if (isAbortError(err)) return;
     showTxFeedback(err.message, true);
     showToast(err.message, 'error');
   }
@@ -4264,16 +4887,11 @@ async function submitPortfolioTransaction(event) {
 
 async function deletePortfolioTransaction(txId) {
   try {
-    const res = await fetch('/api/portfolio/transactions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'delete', tx_id: txId })
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Delete failed');
+    await fetchAdminMutation('/api/portfolio/transactions', { action: 'delete', tx_id: txId });
     showToast('Transaction deleted.', 'info');
     await refreshPortfolioWorkspace();
   } catch (err) {
+    if (isAbortError(err)) return;
     console.error('Delete transaction error:', err);
     showToast(err.message, 'error');
   }
@@ -4286,20 +4904,12 @@ function clearPortfolioLedger() {
     variant: 'danger',
     onConfirm: async () => {
       try {
-        const res = await fetch('/api/portfolio/transactions', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'clear' })
-        });
-        if (res.ok) {
-          portfolioState.expandedTickers.clear();
-          showToast('Portfolio ledger cleared.', 'info');
-          await refreshPortfolioWorkspace();
-        } else {
-          const data = await res.json();
-          throw new Error(data.error || 'Clear ledger failed');
-        }
+        await fetchAdminMutation('/api/portfolio/transactions', { action: 'clear' });
+        portfolioState.expandedTickers.clear();
+        showToast('Portfolio ledger cleared.', 'info');
+        await refreshPortfolioWorkspace();
       } catch (err) {
+        if (isAbortError(err)) return;
         console.error('Clear ledger error:', err);
         showToast(err.message, 'error');
       }
@@ -4342,8 +4952,8 @@ function renderCsvImportDiagnostic(data) {
   } else {
     panel.className = 'rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs space-y-2';
     const itemsHtml = skippedRows.map(sr => {
-      const lineNum = sr.line ?? '?';
-      const sym = sr.symbol || 'UNKNOWN';
+      const lineNum = escapeHTML(String(sr.line ?? '?'));
+      const sym = escapeHTML(String(sr.symbol || 'UNKNOWN'));
       const reason = sr.reason || (Array.isArray(sr.missing_fields) ? `Missing ${sr.missing_fields.join(', ')}` : 'Invalid row');
       return `
         <div class="bg-surface-container-low border border-outline-variant rounded px-2.5 py-1.5 font-mono text-[11px] flex flex-col gap-0.5">
@@ -4384,6 +4994,15 @@ async function importPortfolioCsv(event) {
   const diagPanel = document.getElementById('pf-csv-diagnostic-panel');
   const fileInput = event.target;
 
+  // Client-side upload size guard (4.5 MB limit before reading into memory; server cap is 5 MB)
+  if (file.size > MAX_CSV_UPLOAD_BYTES) {
+    const errMsg = t('err_csv_too_large');
+    showToast(errMsg, 'error');
+    showTxFeedback(errMsg, true);
+    if (fileInput) fileInput.value = '';
+    return;
+  }
+
   try {
     // Set loading state on button
     if (labelEl) labelEl.classList.add('opacity-70', 'pointer-events-none');
@@ -4415,13 +5034,11 @@ async function importPortfolioCsv(event) {
     }
 
     const csvText = await file.text();
-    const res = await fetch('/api/portfolio/transactions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'import_csv', csv_content: csvText, merge: true })
+    const data = await fetchAdminMutation('/api/portfolio/transactions', {
+      action: 'import_csv',
+      csv_content: csvText,
+      merge: true
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'CSV Import failed');
 
     // Progress update to Stage 2
     const liveDesc = document.getElementById('pf-import-live-desc');
@@ -4467,7 +5084,7 @@ function seedDemoPortfolio() {
   openConfirmModal({
     title: t('confirm_seed_title'),
     desc: t('confirm_seed_desc'),
-    variant: 'primary',
+    variant: 'danger',
     onConfirm: async () => {
       const sampleCsv = [
         'date,ticker,tx_type,quantity,price,fee,currency,notes',
@@ -4482,19 +5099,15 @@ function seedDemoPortfolio() {
       ].join('\n');
 
       try {
-        const res = await fetch('/api/portfolio/transactions', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'import_csv', csv_content: sampleCsv, merge: false })
+        await fetchAdminMutation('/api/portfolio/transactions', {
+          action: 'import_csv',
+          csv_content: sampleCsv,
+          merge: false
         });
-        if (res.ok) {
-          showToast('Sample multi-currency ledger seeded.', 'success');
-          await refreshPortfolioWorkspace();
-        } else {
-          const data = await res.json();
-          throw new Error(data.error || 'Failed to seed sample portfolio');
-        }
+        showToast('Sample multi-currency ledger seeded.', 'success');
+        await refreshPortfolioWorkspace();
       } catch (err) {
+        if (isAbortError(err)) return;
         console.error('Failed to seed sample portfolio:', err);
         showToast(err.message, 'error');
       }
